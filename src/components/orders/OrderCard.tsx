@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, Trash2, MessageCircle, Gem } from 'lucide-react'
+import { ChevronDown, ChevronUp, Trash2, MessageCircle, Gem, Scissors, Ruler, Calendar } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import InvoiceButton from '@/components/invoice/InvoiceButton'
@@ -13,6 +13,8 @@ interface OrderItem {
   service_name: string
   quantity: number
   price: number
+  workshop_stage?: string
+  artisan_name?: string | null
   is_delivered?: boolean
 }
 
@@ -26,6 +28,10 @@ interface Order {
   remaining_amount: number
   status: string
   created_at: string
+  fitting_date?: string | null
+  delivery_date?: string | null
+  measurements?: Record<string, string> | null
+  notes?: string | null
   order_items: OrderItem[]
   delivered_to?: string
   is_ui_split?: boolean
@@ -55,6 +61,30 @@ const statusConfig: Record<string, { label: string; color: string }> = {
     label: 'تم التسليم ✅',
     color: 'bg-slate-800/70 text-slate-400 border-emerald-900/60',
   },
+}
+
+
+const WORKSHOP_STAGES = [
+  { key: 'received', label: 'استلام 📥' },
+  { key: 'cutting', label: 'فصالة ✂️' },
+  { key: 'embroidery', label: 'طرز / زواق 🧵' },
+  { key: 'sfifa', label: 'سفيفة وعقاد 🪡' },
+  { key: 'fitting', label: 'جاهز للبروفة 👗' },
+  { key: 'finishing', label: 'تشطيب ومصلوح ✨' },
+  { key: 'ready', label: 'جاهز للتسليم ✅' },
+]
+
+const MEASUREMENT_LABELS: Record<string, string> = {
+  quarter_chest: 'ربع الصدر',
+  quarter_waist: 'ربع الحزام',
+  quarter_hips: 'ربع الورك',
+  length: 'الطول',
+  shoulders: 'الكتاف',
+  sleeves: 'الكمام',
+  armhole: 'التركيز',
+  neck_hood: 'القب/الكول',
+  slit_hem: 'الفتحات',
+  fabric_note: 'الثوب/الزواقة',
 }
 
 export default function OrderCard({
@@ -110,6 +140,56 @@ export default function OrderCard({
 
     const message = `السلام عليكم ${order.customer_name} 🌸،\n\nنخبركم أن طلبيتكم رقم ${orderNum} لدى محل خياطة "${shop.name}" أصبحت جاهزة للاستلام ✨.${creditLine}\n\nمرحباً بكم في أي وقت!`
 
+    window.open(
+      `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
+      '_blank'
+    )
+  }
+
+
+  const handleStageChange = async (itemId: string, newStage: string) => {
+    const { error } = await supabase
+      .from('order_items')
+      .update({ workshop_stage: newStage })
+      .eq('id', itemId)
+    if (!error) {
+      onUpdate()
+      router.refresh()
+    }
+  }
+
+  const handleArtisanSave = async (itemId: string, artisanName: string) => {
+    const { error } = await supabase
+      .from('order_items')
+      .update({ artisan_name: artisanName.trim() || null })
+      .eq('id', itemId)
+    if (!error) {
+      onUpdate()
+    }
+  }
+
+  const handleSendWhatsAppFitting = () => {
+    if (!isPro) {
+      openUpgradeModal('دعوة الزبون للبروفة عبر واتساب')
+      return
+    }
+    const cleanPhone = formatWhatsappPhone(order.customer_phone)
+    if (!cleanPhone) {
+      alert('رقم هاتف الزبون غير متوفر في هذه الطلبية!')
+      return
+    }
+    const orderNum = order.order_number
+      ? `#${String(order.order_number).padStart(3, '0')}`
+      : `#${order.id.slice(-5).toUpperCase()}`
+    const fittingLine = order.fitting_date
+      ? `
+📅 موعد البروفة: ${order.fitting_date}`
+      : ''
+    const message = `السلام عليكم ${order.customer_name} 🌸،
+
+نخبركم أن طلبيتكم رقم ${orderNum} لدى "${shop.name}" جاهزة الآن للبروفة (القياس الأولي) 👗.${fittingLine}
+
+مرحباً بكم في المحل!`
     window.open(
       `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
       '_blank'
@@ -274,37 +354,93 @@ export default function OrderCard({
         </div>
       </div>
 
-      {/* Expanded Order Items */}
+      {/* Expanded Order Items + Workshop Stage & Measurements */}
       {expanded && (
-        <div className="border-t border-emerald-950/70 mt-3 pt-3 space-y-2">
+        <div className="border-t border-emerald-950/70 mt-3 pt-3 space-y-3">
           {order.order_items.map((item) => (
             <div
               key={item.id}
-              className="flex justify-between gap-2 text-xs sm:text-sm items-center"
+              className="rounded-xl bg-[#090D0B]/60 border border-emerald-950/70 p-2.5 space-y-2"
             >
-              <span
-                className={`flex items-center gap-1.5 flex-wrap ${
-                  item.is_delivered
-                    ? 'line-through text-slate-500'
-                    : 'text-slate-200 font-medium'
-                }`}
-              >
-                {item.service_name} × {item.quantity}
-                {item.is_delivered && (
-                  <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-normal">
-                    تخدات 📦
-                  </span>
-                )}
-              </span>
-              <span
-                className={`font-mono shrink-0 ${
-                  item.is_delivered ? 'text-slate-500' : 'text-amber-300 font-bold'
-                }`}
-              >
-                {item.price} د.م
-              </span>
+              <div className="flex justify-between gap-2 text-xs sm:text-sm items-center">
+                <span
+                  className={`flex items-center gap-1.5 flex-wrap ${
+                    item.is_delivered
+                      ? 'line-through text-slate-500'
+                      : 'text-slate-200 font-medium'
+                  }`}
+                >
+                  {item.service_name} × {item.quantity}
+                  {item.is_delivered && (
+                    <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-normal">
+                      تخدات 📦
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`font-mono shrink-0 ${
+                    item.is_delivered ? 'text-slate-500' : 'text-amber-300 font-bold'
+                  }`}
+                >
+                  {item.price} د.م
+                </span>
+              </div>
+
+              {!item.is_delivered && order.status !== 'delivered' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <Scissors size={12} className="text-amber-400 shrink-0" />
+                    <select
+                      value={item.workshop_stage || 'received'}
+                      onChange={(e) => handleStageChange(item.id, e.target.value)}
+                      className="w-full rounded-lg bg-[#101714] border border-emerald-900/60 px-2 py-1 text-slate-200 focus:border-amber-500 focus:outline-none"
+                    >
+                      {WORKSHOP_STAGES.map((st) => (
+                        <option key={st.key} value={st.key}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    defaultValue={item.artisan_name || ''}
+                    placeholder="اسم الصانع / المعلم..."
+                    onBlur={(e) => handleArtisanSave(item.id, e.target.value)}
+                    className="w-full rounded-lg bg-[#101714] border border-emerald-900/60 px-2 py-1 text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+              )}
             </div>
           ))}
+
+          {/* القياسات والملاحظات */}
+          {order.measurements && Object.values(order.measurements).some(Boolean) && (
+            <div className="rounded-xl bg-[#101714]/80 border border-amber-500/20 p-2.5 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                <Ruler size={13} />
+                <span>القياسات المحفوظة:</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                {Object.entries(order.measurements)
+                  .filter(([, v]) => Boolean(v))
+                  .map(([k, v]) => (
+                    <span
+                      key={k}
+                      className="px-2 py-0.5 rounded-md bg-[#090D0B] border border-emerald-900/60 text-slate-200"
+                    >
+                      {MEASUREMENT_LABELS[k] || k}: <strong className="text-amber-300">{v}</strong>
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {order.notes && (
+            <p className="text-[11px] text-slate-300 bg-[#090D0B]/60 rounded-lg px-2.5 py-1.5 border border-emerald-950/70">
+              📝 {order.notes}
+            </p>
+          )}
         </div>
       )}
 
@@ -317,6 +453,12 @@ export default function OrderCard({
           <span className="font-mono font-bold text-amber-300">
             {Number(order.total_amount).toFixed(0)} د.م
           </span>
+          {order.fitting_date && (
+            <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 px-1.5 py-0.5 rounded-md font-semibold">
+              <Calendar size={10} />
+              بروفة {order.fitting_date}
+            </span>
+          )}
           {Number(order.remaining_amount) > 0 && (
             <span className="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/25 px-1.5 py-0.5 rounded-md font-semibold">
               باقي {Number(order.remaining_amount).toFixed(0)} د.م
@@ -334,6 +476,18 @@ export default function OrderCard({
               className="p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-xl transition-colors border border-transparent hover:border-rose-500/25 disabled:opacity-50 shrink-0"
             >
               <Trash2 size={15} />
+            </button>
+          )}
+
+          {order.status !== 'delivered' && hasPhone && (
+            <button
+              type="button"
+              onClick={handleSendWhatsAppFitting}
+              title="دعوة الزبون للبروفة عبر واتساب"
+              className="flex items-center gap-1 text-[11px] sm:text-xs font-bold px-2 py-1.5 rounded-xl border bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25 transition-all whitespace-nowrap shrink-0"
+            >
+              <MessageCircle size={13} className="shrink-0" />
+              <span>بروفة</span>
             </button>
           )}
 
@@ -374,7 +528,7 @@ export default function OrderCard({
               type="button"
               onClick={handleAdvanceStatus}
               disabled={loading}
-              className="text-[11px] sm:text-xs font-bold px-2.5 sm:px-3.5 py-1.5 rounded-xl border bg-gradient-to-r from-amber-500 to-emerald-600 text-white border-amber-400/30 hover:from-cyan-400 hover:to-blue-500 transition-all shadow-sm shadow-cyan-950/40 whitespace-nowrap"
+              className="text-[11px] sm:text-xs font-bold px-2.5 sm:px-3.5 py-1.5 rounded-xl border bg-gradient-to-r from-amber-500 to-emerald-600 text-white border-amber-400/30 hover:from-amber-400 hover:to-emerald-500 transition-all shadow-sm shadow-amber-950/40 whitespace-nowrap"
             >
               {loading
                 ? '...'
