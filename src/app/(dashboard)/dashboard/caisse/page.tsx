@@ -22,10 +22,14 @@ import {
   CheckCircle2,
   Calendar,
   Ruler,
+  Scissors,
+  Calculator,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import InvoiceTemplate from '@/components/invoice/InvoiceTemplate'
 import BarcodeOrderLookup from '@/components/caisse/BarcodeOrderLookup'
+import MeasurementModal from '@/components/orders/MeasurementModal'
+import { GarmentType, FabricSource, GARMENT_TYPES, getGarmentLabel } from '@/lib/tailoring'
 
 interface ServiceItem {
   id: string
@@ -241,28 +245,42 @@ export default function CaissePage() {
 
   const [currentTime, setCurrentTime] = useState<Date>(new Date())
 
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [customerCity, setCustomerCity] = useState('')
   const [isKnownCustomer, setIsKnownCustomer] = useState(false)
   const [nameSuggestions, setNameSuggestions] = useState<
-    { customer_name: string; customer_phone?: string | null }[]
+    { id?: string; customer_name: string; customer_phone?: string | null; city?: string | null }[]
   >([])
   const [showNameSuggestions, setShowNameSuggestions] = useState(false)
 
   const [amountPaid, setAmountPaid] = useState('')
   const [deliveryDate, setDeliveryDate] = useState('')
+  const [fittingDate, setFittingDate] = useState('')
   const [showMeasurementsModal, setShowMeasurementsModal] = useState(false)
+  const [garmentType, setGarmentType] = useState<GarmentType>('djellaba_caftan')
+  const [recalledDate, setRecalledDate] = useState<string | null>(null)
+  const [latestSavedMeasurements, setLatestSavedMeasurements] = useState<Record<string, string> | null>(null)
   const [orderNotes, setOrderNotes] = useState('')
-  const [measurements, setMeasurements] = useState({
-    length: '',
-    shoulders: '',
-    sleeves: '',
-    chest: '',
-    waist: '',
-    hips: '',
-    neck_hood: '',
-    fabric_note: '',
-  })
+  const [measurements, setMeasurements] = useState<Record<string, string>>({})
+
+  // Fabric & Model Details
+  const [showTailoringPanel, setShowTailoringPanel] = useState(false)
+  const [fabricSource, setFabricSource] = useState<FabricSource>('client')
+  const [fabricMeters, setFabricMeters] = useState('')
+  const [fabricColor, setFabricColor] = useState('')
+  const [modelNotes, setModelNotes] = useState('')
+  const [quickItem, setQuickItem] = useState<ServiceItem | null>(null)
+  const [quickAgreedPrice, setQuickAgreedPrice] = useState('')
+
+  // Itemized Pricing Breakdown
+  const [showPricingBreakdown, setShowPricingBreakdown] = useState(false)
+  const [fabricCost, setFabricCost] = useState('')
+  const [sewingCost, setSewingCost] = useState('')
+  const [embroideryCost, setEmbroideryCost] = useState('')
+  const [accessoriesCost, setAccessoriesCost] = useState('')
+  const [profitMargin, setProfitMargin] = useState('')
 
   const [shop, setShop] = useState<ShopData | null>(null)
 
@@ -278,6 +296,16 @@ export default function CaissePage() {
     total: number
     paid: number
     deliveryDate: string | null
+    garmentType?: string | null
+    fabricSource?: string | null
+    fabricMeters?: number | null
+    fabricColor?: string | null
+    fittingDate?: string | null
+    fabricCost?: number
+    sewingCost?: number
+    embroideryCost?: number
+    accessoriesCost?: number
+    profitMargin?: number
     measurements?: Record<string, string> | null
     notes?: string | null
     date: string
@@ -294,7 +322,7 @@ export default function CaissePage() {
   }, [])
 
   const fetchCustomerSuggestions = async (term: string) => {
-    if (!term || term.trim().length === 0) {
+    if (!term || term.trim().length === 0 || !shop?.id) {
       setNameSuggestions([])
       setShowNameSuggestions(false)
       return
@@ -302,43 +330,80 @@ export default function CaissePage() {
 
     try {
       const cleanTerm = term.trim()
-      let query = supabase
-        .from('customer_summary_view')
-        .select('customer_name, customer_phone')
-        .or(`customer_name.ilike.%${cleanTerm}%,customer_phone.ilike.%${cleanTerm}%`)
+      const { data, error } = await supabase
+        .from('customers')
+        .select('id, name, phone, city')
+        .eq('shop_id', shop.id)
+        .or(`name.ilike.%${cleanTerm}%,phone.ilike.%${cleanTerm}%`)
         .limit(10)
 
-      if (shop?.id) {
-        query = query.eq('shop_id', shop.id)
-      }
-
-      const { data, error } = await query
-
-      if (!error && data) {
-        setNameSuggestions(data)
-        setShowNameSuggestions(data.length > 0)
+      if (!error && data && data.length > 0) {
+        setNameSuggestions(
+          data.map((d) => ({
+            id: d.id,
+            customer_name: d.name,
+            customer_phone: d.phone,
+            city: d.city,
+          }))
+        )
+        setShowNameSuggestions(true)
+      } else {
+        setNameSuggestions([])
+        setShowNameSuggestions(false)
       }
     } catch (err) {
-      console.error('Error fetching customers from view:', err)
+      console.error('Error fetching customers:', err)
     }
   }
 
   const handleCustomerNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value
     setCustomerName(val)
+    setSelectedCustomerId(null)
     setIsKnownCustomer(false)
     fetchCustomerSuggestions(val)
   }
 
-  const handleSelectSuggestion = (c: {
+  const handleSelectSuggestion = async (c: {
+    id?: string
     customer_name: string
     customer_phone?: string | null
+    city?: string | null
   }) => {
+    setSelectedCustomerId(c.id || null)
     setCustomerName(c.customer_name)
     setCustomerPhone(c.customer_phone || '')
+    setCustomerCity(c.city || '')
     setIsKnownCustomer(true)
     setShowNameSuggestions(false)
     setNameSuggestions([])
+
+    if (shop?.id) {
+      const { data: savedMeas } = await supabase
+        .from('customer_measurements')
+        .select('*')
+        .eq('shop_id', shop.id)
+        .or(
+          c.id
+            ? `customer_id.eq.${c.id},customer_name.eq.${c.customer_name}`
+            : `customer_name.eq.${c.customer_name}`
+        )
+        .order('measured_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (savedMeas && savedMeas.measurements) {
+        setGarmentType((savedMeas.garment_type as GarmentType) || 'djellaba_caftan')
+        setMeasurements(savedMeas.measurements as Record<string, string>)
+        setLatestSavedMeasurements(savedMeas.measurements as Record<string, string>)
+        setRecalledDate(
+          new Date(savedMeas.measured_at || savedMeas.created_at).toLocaleDateString('fr-FR')
+        )
+      } else {
+        setRecalledDate(null)
+        setLatestSavedMeasurements(null)
+      }
+    }
   }
 
   useEffect(() => {
@@ -432,16 +497,61 @@ export default function CaissePage() {
     }
   }
 
+  const inferGarmentType = (name: string): GarmentType => {
+    if (name.includes('تكشيطة') || name.includes('عروس')) return 'takchita'
+    if (name.includes('جبادور') || name.includes('قندورة') || name.includes('قميص') || name.includes('فوقية')) {
+      return 'jabador_qandoura'
+    }
+    if (
+      name.includes('كوستيم') ||
+      name.includes('فيستة') ||
+      name.includes('مونطو') ||
+      name.includes('سروال الثوب') ||
+      name.includes('قميجة') ||
+      name.includes('كسوة') ||
+      name.includes('صايا') ||
+      name.includes('جاكيط')
+    ) {
+      return 'modern'
+    }
+    return 'djellaba_caftan'
+  }
+
   const handleAddToCart = (service: ServiceItem) => {
-    setCart((prev) => {
-      const existing = prev.find((i) => i.cartId === service.id)
-      if (existing) {
-        return prev.map((i) =>
-          i.cartId === service.id ? { ...i, quantity: i.quantity + 1 } : i
-        )
-      }
-      return [...prev, { cartId: service.id, service, quantity: 1 }]
-    })
+    setGarmentType(inferGarmentType(service.name))
+    setQuickItem(service)
+    setQuickAgreedPrice('')
+  }
+
+  const handleConfirmQuickItem = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!quickItem) return
+
+    const breakdownSum =
+      (parseFloat(fabricCost) || 0) +
+      (parseFloat(sewingCost) || 0) +
+      (parseFloat(embroideryCost) || 0) +
+      (parseFloat(accessoriesCost) || 0) +
+      (parseFloat(profitMargin) || 0)
+
+    const finalPrice = breakdownSum > 0 ? breakdownSum : parseFloat(quickAgreedPrice) || 0
+    if (finalPrice <= 0) {
+      alert('الرجاء إدخال الثمن المتفق عليه أو تعبئة تفصيل التكلفة.')
+      return
+    }
+
+    const customCartId = `${quickItem.id}-${Date.now()}`
+    setCart((prev) => [
+      ...prev,
+      {
+        cartId: customCartId,
+        service: { ...quickItem, price: finalPrice },
+        quantity: 1,
+        customization: { color: fabricColor.trim() || undefined },
+      },
+    ])
+    setQuickItem(null)
+    setQuickAgreedPrice('')
   }
 
   const updateQuantity = (cartId: string, delta: number) => {
@@ -463,12 +573,24 @@ export default function CaissePage() {
   }
 
   const cartTotal = cart.reduce((sum, i) => sum + i.service.price * i.quantity, 0)
+  const fabricCostNum = parseFloat(fabricCost) || 0
+  const sewingCostNum = parseFloat(sewingCost) || 0
+  const embroideryCostNum = parseFloat(embroideryCost) || 0
+  const accessoriesCostNum = parseFloat(accessoriesCost) || 0
+  const profitMarginNum = parseFloat(profitMargin) || 0
+  const itemizedSum =
+    fabricCostNum + sewingCostNum + embroideryCostNum + accessoriesCostNum + profitMarginNum
+  const effectiveTotal = cartTotal > 0 ? cartTotal : itemizedSum
+
   const cartItemCount = cart.reduce((sum, i) => sum + i.quantity, 0)
   const paidNum = parseFloat(amountPaid) || 0
-  const remaining = Math.max(0, cartTotal - paidNum)
+  const remaining = Math.max(0, effectiveTotal - paidNum)
 
   const handleCheckout = async () => {
-    if (cart.length === 0) return
+    if (cart.length === 0 && itemizedSum <= 0) {
+      alert('الرجاء إضافة قطعة إلى السلة أو إدخال تفصيل الثمن.')
+      return
+    }
     if (!customerName.trim()) {
       alert('الرجاء إدخال اسم الزبون!')
       return
@@ -480,15 +602,59 @@ export default function CaissePage() {
 
     setIsSubmitting(true)
     try {
+      // 1. Upsert customer if not walk-in
+      let resolvedCustomerId = selectedCustomerId
+      if (customerName.trim() !== 'زبون عابر' && !resolvedCustomerId) {
+        const cleanPhone = customerPhone.trim() || null
+        if (cleanPhone) {
+          const { data: existingCust } = await supabase
+            .from('customers')
+            .select('id')
+            .eq('shop_id', shop.id)
+            .eq('phone', cleanPhone)
+            .maybeSingle()
+          if (existingCust?.id) {
+            resolvedCustomerId = existingCust.id
+          }
+        }
+        if (!resolvedCustomerId) {
+          const { data: newCust } = await supabase
+            .from('customers')
+            .insert({
+              shop_id: shop.id,
+              name: customerName.trim(),
+              phone: cleanPhone,
+              city: customerCity.trim() || null,
+            })
+            .select('id')
+            .single()
+          if (newCust?.id) resolvedCustomerId = newCust.id
+        }
+      }
+
+      // 2. Insert order
       const { data: insertedOrder, error: orderError } = await supabase
         .from('orders')
         .insert({
           shop_id: shop.id,
+          customer_id: resolvedCustomerId,
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim() || null,
-          total_amount: cartTotal,
+          total_amount: effectiveTotal,
           amount_paid: paidNum,
+          garment_type: garmentType,
+          fabric_source: fabricSource,
+          fabric_meters: parseFloat(fabricMeters) || 0,
+          fabric_color: fabricColor.trim() || null,
+          model_notes: modelNotes.trim() || null,
+          workflow_stage: 'new',
+          fitting_date: fittingDate || null,
           delivery_date: deliveryDate || null,
+          fabric_cost: fabricCostNum,
+          sewing_cost: sewingCostNum,
+          embroidery_cost: embroideryCostNum,
+          accessories_cost: accessoriesCostNum,
+          profit_margin: profitMarginNum,
           measurements: Object.values(measurements).some(Boolean) ? measurements : null,
           notes: orderNotes.trim() || null,
           status: 'pending',
@@ -498,26 +664,60 @@ export default function CaissePage() {
 
       if (orderError || !insertedOrder) {
         console.error('Error inserting order:', orderError)
-        alert(`❌ وقع خطأ أثناء حفظ الطلبية: ${orderError?.message || 'حاول مرة أخرى'}`)
+        alert(`❌ حدث خطأ أثناء حفظ الطلبية: ${orderError?.message || 'حاول مرة أخرى'}`)
         return
       }
 
-      const itemsToInsert = cart.map((item) => ({
-        order_id: insertedOrder.id,
-        service_id: item.service.id.startsWith('def-') ? null : item.service.id,
-        service_name: item.service.name,
-        service_type: ARABIC_TO_DB_TYPE[item.service.serviceType] || 'traditional',
-        quantity: item.quantity,
-        price: item.service.price,
-        is_delivered: false,
-      }))
+      // 3. Insert order_items
+      const itemsToInsert =
+        cart.length > 0
+          ? cart.map((item) => ({
+              order_id: insertedOrder.id,
+              service_id: item.service.id.startsWith('def-') ? null : item.service.id,
+              service_name: item.service.name,
+              service_type: ARABIC_TO_DB_TYPE[item.service.serviceType] || 'traditional',
+              quantity: item.quantity,
+              price: item.service.price,
+              is_delivered: false,
+            }))
+          : [
+              {
+                order_id: insertedOrder.id,
+                service_id: null,
+                service_name: getGarmentLabel(garmentType),
+                service_type: 'traditional',
+                quantity: 1,
+                price: effectiveTotal,
+                is_delivered: false,
+              },
+            ]
 
-      const { error: itemsError } = await supabase
-        .from('order_items')
-        .insert(itemsToInsert)
+      await supabase.from('order_items').insert(itemsToInsert)
 
-      if (itemsError) {
-        console.error('Error inserting order_items:', itemsError)
+      // 4. Insert initial payment row if paidNum > 0
+      if (paidNum > 0) {
+        await supabase.from('order_payments').insert({
+          shop_id: shop.id,
+          order_id: insertedOrder.id,
+          amount: paidNum,
+          payment_method: 'cash',
+          note: 'عربون أولي عند تسجيل الطلبية',
+        })
+      }
+
+      // 5. Insert NEW versioned measurement row (preserving history!)
+      if (Object.values(measurements).some(Boolean)) {
+        await supabase.from('customer_measurements').insert({
+          shop_id: shop.id,
+          customer_id: resolvedCustomerId,
+          customer_name: customerName.trim(),
+          customer_phone: customerPhone.trim() || null,
+          garment_type: garmentType,
+          label: `طلبية #${insertedOrder.order_number || ''}`,
+          measurements: measurements,
+          notes: orderNotes.trim() || null,
+          measured_at: new Date().toISOString(),
+        })
       }
 
       setLastOrder({
@@ -525,10 +725,34 @@ export default function CaissePage() {
         orderNumber: Number(insertedOrder.order_number) || 100,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
-        cart: [...cart],
-        total: cartTotal,
+        cart:
+          cart.length > 0
+            ? [...cart]
+            : [
+                {
+                  cartId: 'custom-1',
+                  service: {
+                    id: 'def-custom',
+                    name: getGarmentLabel(garmentType),
+                    serviceType: 'خياطة تقليدية',
+                    price: effectiveTotal,
+                  },
+                  quantity: 1,
+                },
+              ],
+        total: effectiveTotal,
         paid: paidNum,
         deliveryDate: deliveryDate || null,
+        garmentType,
+        fabricSource,
+        fabricMeters: parseFloat(fabricMeters) || 0,
+        fabricColor: fabricColor.trim() || null,
+        fittingDate: fittingDate || null,
+        fabricCost: fabricCostNum,
+        sewingCost: sewingCostNum,
+        embroideryCost: embroideryCostNum,
+        accessoriesCost: accessoriesCostNum,
+        profitMargin: profitMarginNum,
         measurements: Object.values(measurements).some(Boolean) ? { ...measurements } : null,
         notes: orderNotes.trim() || null,
         date: new Date().toLocaleDateString('fr-FR', {
@@ -540,15 +764,29 @@ export default function CaissePage() {
 
       setShowReceipt(true)
       setCart([])
+      setSelectedCustomerId(null)
       setCustomerName('')
       setCustomerPhone('')
+      setCustomerCity('')
       setIsKnownCustomer(false)
       setNameSuggestions([])
       setShowNameSuggestions(false)
       setAmountPaid('')
       setDeliveryDate('')
+      setFittingDate('')
+      setRecalledDate(null)
+      setLatestSavedMeasurements(null)
       setOrderNotes('')
-      setMeasurements({ length: '', shoulders: '', sleeves: '', chest: '', waist: '', hips: '', neck_hood: '', fabric_note: '' })
+      setMeasurements({})
+      setFabricSource('client')
+      setFabricMeters('')
+      setFabricColor('')
+      setModelNotes('')
+      setFabricCost('')
+      setSewingCost('')
+      setEmbroideryCost('')
+      setAccessoriesCost('')
+      setProfitMargin('')
     } finally {
       setIsSubmitting(false)
     }
@@ -667,7 +905,7 @@ export default function CaissePage() {
             <Search className={`absolute right-3 top-2.5 w-3.5 h-3.5 ${theme.textMuted}`} />
             <input
               type="text"
-              placeholder="البحث فـ الملابس..."
+              placeholder="البحث في قائمة الملابس..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className={`w-full pr-8 pl-3 py-1.5 rounded-xl border outline-none text-xs ${theme.input} focus:border-blue-500 transition-colors`}
@@ -754,7 +992,7 @@ export default function CaissePage() {
               جاري تحميل الخدمات...
             </div>
           ) : filteredServices.length === 0 ? (
-            <div className={`p-8 text-center text-xs ${theme.textMuted}`}>ماكاينش نتائج</div>
+            <div className={`p-8 text-center text-xs ${theme.textMuted}`}>لا توجد نتائج مطابقة</div>
           ) : (
             <div className="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-7 lg:grid-cols-8 xl:grid-cols-9 gap-1 sm:gap-1.5 pb-24">
               {filteredServices.map((service) => {
@@ -783,8 +1021,8 @@ export default function CaissePage() {
                       <span className="text-[9px] sm:text-[10px] font-bold text-white leading-tight w-full truncate">
                         {service.name}
                       </span>
-                      <span className="text-[8px] sm:text-[9px] font-bold text-amber-400 font-mono leading-none mt-0.5">
-                        {service.price} DH
+                      <span className="text-[8px] sm:text-[9px] font-bold text-amber-400/90 leading-none mt-0.5">
+                        تحديد الثمن ✂️
                       </span>
                     </div>
                   </button>
@@ -855,7 +1093,7 @@ export default function CaissePage() {
               <User className={`absolute right-3 top-2 w-3.5 h-3.5 ${theme.textMuted}`} />
               <input
                 type="text"
-                placeholder="اسم الزبون (اكتب حرف للبحث)..."
+                placeholder="اسم الزبون (اكتب للبحث)..."
                 value={customerName}
                 onChange={handleCustomerNameChange}
                 onFocus={() => {
@@ -954,15 +1192,135 @@ export default function CaissePage() {
             )}
           </div>
 
-          <div className={`p-3 border-t ${theme.panelBorder} space-y-2 shrink-0 pb-16 lg:pb-3`}>
+          <div className={`p-3 border-t ${theme.panelBorder} space-y-2 shrink-0 pb-16 lg:pb-3 max-h-[55vh] overflow-y-auto`}>
+            {/* Quick toggles: Fabric/Model & Itemized Pricing */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowTailoringPanel(!showTailoringPanel)}
+                className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                  showTailoringPanel
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : 'bg-[#090D0B] text-slate-300 border-emerald-950/70'
+                }`}
+              >
+                <Scissors size={12} />
+                <span>القماش والموديل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPricingBreakdown(!showPricingBreakdown)}
+                className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                  showPricingBreakdown
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-[#090D0B] text-slate-300 border-emerald-950/70'
+                }`}
+              >
+                <Calculator size={12} />
+                <span>تفصيل الثمن</span>
+              </button>
+            </div>
+
+            {showTailoringPanel && (
+              <div className="p-2.5 rounded-xl bg-[#090D0B] border border-emerald-950/70 space-y-2 text-[11px]">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={garmentType}
+                    onChange={(e) => setGarmentType(e.target.value as GarmentType)}
+                    className={`px-2 py-1.5 rounded-lg border text-[11px] ${theme.input}`}
+                  >
+                    {GARMENT_TYPES.map((g) => (
+                      <option key={g.key} value={g.key}>
+                        {g.emoji} {g.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={fabricSource}
+                    onChange={(e) => setFabricSource(e.target.value as FabricSource)}
+                    className={`px-2 py-1.5 rounded-lg border text-[11px] ${theme.input}`}
+                  >
+                    <option value="client">قماش من الزبون</option>
+                    <option value="tailor">قماش من المحل</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="number"
+                    step="0.25"
+                    placeholder="الأمتار (مثال: 3)"
+                    value={fabricMeters}
+                    onChange={(e) => setFabricMeters(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                  <input
+                    type="text"
+                    placeholder="اللون (مثال: أسود / أخضر)"
+                    value={fabricColor}
+                    onChange={(e) => setFabricColor(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                </div>
+                <input
+                  type="text"
+                  placeholder="ملاحظات الموديل..."
+                  value={modelNotes}
+                  onChange={(e) => setModelNotes(e.target.value)}
+                  className={`w-full px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                />
+              </div>
+            )}
+
+            {showPricingBreakdown && (
+              <div className="p-2.5 rounded-xl bg-[#090D0B] border border-emerald-950/70 space-y-1.5 text-[11px]">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="number"
+                    placeholder="ثمن القماش"
+                    value={fabricCost}
+                    onChange={(e) => setFabricCost(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                  <input
+                    type="number"
+                    placeholder="الخياطة (Façon)"
+                    value={sewingCost}
+                    onChange={(e) => setSewingCost(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                  <input
+                    type="number"
+                    placeholder="التطريز / السفيفة"
+                    value={embroideryCost}
+                    onChange={(e) => setEmbroideryCost(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                  <input
+                    type="number"
+                    placeholder="الإكسسوارات"
+                    value={accessoriesCost}
+                    onChange={(e) => setAccessoriesCost(e.target.value)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                  />
+                </div>
+                <input
+                  type="number"
+                  placeholder="هامش الربح (MAD)"
+                  value={profitMargin}
+                  onChange={(e) => setProfitMargin(e.target.value)}
+                  className={`w-full px-2 py-1 rounded-lg border text-[11px] ${theme.input}`}
+                />
+              </div>
+            )}
+
             <div className="flex justify-between text-xs font-bold">
               <span className={theme.textMuted}>المجموع:</span>
-              <span className="text-blue-400 text-base font-mono">{cartTotal.toFixed(2)} د.م</span>
+              <span className="text-amber-400 text-base font-mono">{effectiveTotal.toFixed(2)} د.م</span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className={`text-[10px] font-bold ${theme.textMuted}`}>المدفوع</label>
+                <label className={`text-[10px] font-bold ${theme.textMuted}`}>العربون / المدفوع</label>
                 <input
                   type="number"
                   value={amountPaid}
@@ -981,25 +1339,38 @@ export default function CaissePage() {
               </div>
             </div>
 
-            <div>
-              <label className={`text-[10px] font-bold ${theme.textMuted} flex items-center gap-1`}>
-                <Calendar className="w-3 h-3" /> موعد التسليم (اختياري)
-              </label>
-              <input
-                type="date"
-                value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
-                className={`w-full mt-0.5 px-2 py-1 rounded border outline-none text-xs ${theme.input}`}
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={`text-[10px] font-bold ${theme.textMuted} flex items-center gap-1`}>
+                  <Calendar className="w-3 h-3" /> موعد التجربة
+                </label>
+                <input
+                  type="date"
+                  value={fittingDate}
+                  onChange={(e) => setFittingDate(e.target.value)}
+                  className={`w-full mt-0.5 px-2 py-1 rounded border outline-none text-xs ${theme.input}`}
+                />
+              </div>
+              <div>
+                <label className={`text-[10px] font-bold ${theme.textMuted} flex items-center gap-1`}>
+                  <Calendar className="w-3 h-3" /> تاريخ التسليم
+                </label>
+                <input
+                  type="date"
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                  className={`w-full mt-0.5 px-2 py-1 rounded border outline-none text-xs ${theme.input}`}
+                />
+              </div>
             </div>
 
             <button
               onClick={handleCheckout}
-              disabled={cart.length === 0 || isSubmitting}
-              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg flex justify-center items-center gap-2 transition disabled:opacity-50 cursor-pointer text-xs"
+              disabled={(cart.length === 0 && itemizedSum <= 0) || isSubmitting}
+              className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black rounded-xl shadow-lg flex justify-center items-center gap-2 transition disabled:opacity-50 cursor-pointer text-xs"
             >
               <Printer className="w-4 h-4" />
-              {isSubmitting ? 'جاري الحفظ...' : 'تأكيد وحفظ الطلب وطبع الفاتورة'}
+              {isSubmitting ? 'جاري الحفظ...' : 'تأكيد الطلبية وطبع الوصل'}
             </button>
           </div>
         </div>
@@ -1025,6 +1396,16 @@ export default function CaissePage() {
                   status: 'pending',
                   created_at: new Date().toISOString(),
                   delivery_date: lastOrder.deliveryDate,
+                  fitting_date: lastOrder.fittingDate,
+                  garment_type: lastOrder.garmentType,
+                  fabric_source: lastOrder.fabricSource,
+                  fabric_meters: lastOrder.fabricMeters,
+                  fabric_color: lastOrder.fabricColor,
+                  fabric_cost: lastOrder.fabricCost,
+                  sewing_cost: lastOrder.sewingCost,
+                  embroidery_cost: lastOrder.embroideryCost,
+                  accessories_cost: lastOrder.accessoriesCost,
+                  profit_margin: lastOrder.profitMargin,
                   measurements: lastOrder.measurements,
                   notes: lastOrder.notes,
                   order_items: lastOrder.cart.map((item, idx) => ({
@@ -1058,83 +1439,196 @@ export default function CaissePage() {
         </div>
       )}
 
-      {showMeasurementsModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" dir="rtl">
-          <div className="w-full max-w-lg rounded-3xl bg-[#090D0B] border border-amber-500/30 p-5 text-slate-100 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-emerald-950/70 pb-3 mb-4">
-              <div className="flex items-center gap-2">
-                <Ruler size={18} className="text-amber-400" />
-                <h3 className="font-bold text-sm text-white">القياسات المغربية وملاحظات الفصالة (سم)</h3>
+      {/* Quick Tailoring Item Modal (Agreed Price + Fabric + Measurements) */}
+      {quickItem && (
+        <div
+          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+          dir="rtl"
+        >
+          <form
+            onSubmit={handleConfirmQuickItem}
+            className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[#090D0B] border border-amber-500/40 shadow-2xl p-5 text-slate-100 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-emerald-950/70 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+                  <Scissors size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">{quickItem.name}</h3>
+                  <p className="text-[11px] text-slate-400">
+                    حدد مصدر القماش والثمن المتفق عليه مع الزبون
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setShowMeasurementsModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                onClick={() => setQuickItem(null)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              {[
-                { key: 'length', label: 'الطول الكلي' },
-                { key: 'shoulders', label: 'الكتاف' },
-                { key: 'sleeves', label: 'الكمام' },
-                { key: 'chest', label: 'الصدر' },
-                { key: 'waist', label: 'الحزام / الخصر' },
-                { key: 'hips', label: 'الورك / الإيفازي' },
-                { key: 'neck_hood', label: 'القب / الكول' },
-              ].map((field) => (
-                <div key={field.key}>
-                  <label className="block text-slate-400 mb-1 font-medium">{field.label}</label>
-                  <input
-                    type="text"
-                    placeholder="مثال: 140"
-                    value={(measurements as any)[field.key]}
-                    onChange={(e) =>
-                      setMeasurements((prev) => ({ ...prev, [field.key]: e.target.value }))
-                    }
-                    className="w-full rounded-xl bg-[#101714] border border-emerald-900/60 px-3 py-2 text-white focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-              ))}
-              <div className="col-span-2 sm:col-span-2">
-                <label className="block text-slate-400 mb-1 font-medium">نوع الثوب / السفيفة</label>
+            {/* Fabric Source */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-300">مصدر القماش</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFabricSource('client')
+                    setFabricCost('')
+                  }}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                    fabricSource === 'client'
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-[#101714] text-slate-300 border-emerald-950/70'
+                  }`}
+                >
+                  🧵 قماش من الزبون
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFabricSource('tailor')}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                    fabricSource === 'tailor'
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-[#101714] text-slate-300 border-emerald-950/70'
+                  }`}
+                >
+                  🏪 قماش من المحل
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">الأمتار (اختياري)</label>
+                <input
+                  type="number"
+                  step="0.25"
+                  placeholder="مثال: 3"
+                  value={fabricMeters}
+                  onChange={(e) => setFabricMeters(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">اللون (اختياري)</label>
                 <input
                   type="text"
-                  placeholder="مثال: مليفة كحلة + سفيفة رقيقة"
-                  value={measurements.fabric_note}
-                  onChange={(e) =>
-                    setMeasurements((prev) => ({ ...prev, fabric_note: e.target.value }))
-                  }
-                  className="w-full rounded-xl bg-[#101714] border border-emerald-900/60 px-3 py-2 text-white focus:border-amber-500 focus:outline-none"
+                  placeholder="مثال: أسود / أخضر"
+                  value={fabricColor}
+                  onChange={(e) => setFabricColor(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
 
-            <div className="mt-3">
-              <label className="block text-xs text-slate-400 mb-1 font-medium">ملاحظات إضافية للمعلم</label>
-              <textarea
-                rows={2}
-                placeholder="مثال: فتحة فالجناب، جياب مخفيين، بروفة يوم الخميس..."
-                value={orderNotes}
-                onChange={(e) => setOrderNotes(e.target.value)}
-                className="w-full rounded-xl bg-[#101714] border border-emerald-900/60 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-              />
+            {/* Agreed Price */}
+            <div className="rounded-2xl bg-[#101714] border border-emerald-950/70 p-3.5 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-amber-400 mb-1">
+                  الثمن الإجمالي المتفق عليه (د.م / MAD) *
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  min="1"
+                  placeholder="مثال: 350"
+                  value={itemizedSum > 0 ? String(itemizedSum) : quickAgreedPrice}
+                  onChange={(e) => {
+                    setFabricCost('')
+                    setSewingCost('')
+                    setEmbroideryCost('')
+                    setAccessoriesCost('')
+                    setProfitMargin('')
+                    setQuickAgreedPrice(e.target.value)
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#090D0B] border border-amber-500/40 text-base font-mono font-black text-white text-center focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div className="text-[11px] text-slate-400 font-bold">
+                أو فصّل الثمن (اختياري):
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {fabricSource === 'tailor' && (
+                  <input
+                    type="number"
+                    placeholder="ثمن القماش"
+                    value={fabricCost}
+                    onChange={(e) => setFabricCost(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#090D0B] border border-emerald-900/60 text-white"
+                  />
+                )}
+                <input
+                  type="number"
+                  placeholder="الخياطة (Façon)"
+                  value={sewingCost}
+                  onChange={(e) => setSewingCost(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#090D0B] border border-emerald-900/60 text-white"
+                />
+                <input
+                  type="number"
+                  placeholder="التطريز / السفيفة"
+                  value={embroideryCost}
+                  onChange={(e) => setEmbroideryCost(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#090D0B] border border-emerald-900/60 text-white"
+                />
+                <input
+                  type="number"
+                  placeholder="الإكسسوارات"
+                  value={accessoriesCost}
+                  onChange={(e) => setAccessoriesCost(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#090D0B] border border-emerald-900/60 text-white"
+                />
+              </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowMeasurementsModal(false)}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 text-white text-xs font-bold shadow-lg"
-              >
-                حفظ القياسات
-              </button>
-            </div>
-          </div>
+            {/* Measurements Button */}
+            <button
+              type="button"
+              onClick={() => setShowMeasurementsModal(true)}
+              className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Ruler size={15} />
+              <span>
+                {Object.values(measurements).some(Boolean)
+                  ? '✓ المقاسات مدخلة — اضغط للتعديل'
+                  : 'إدخال / نسخ مقاسات الزبون'}
+              </span>
+            </button>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl font-black text-sm text-slate-950 bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+            >
+              <Plus size={16} />
+              <span>إضافة للطلبية</span>
+            </button>
+          </form>
         </div>
       )}
+
+      <MeasurementModal
+        isOpen={showMeasurementsModal}
+        onClose={() => setShowMeasurementsModal(false)}
+        garmentType={garmentType}
+        onGarmentTypeChange={setGarmentType}
+        measurements={measurements}
+        onMeasurementsChange={setMeasurements}
+        measurementNotes={orderNotes}
+        onMeasurementNotesChange={setOrderNotes}
+        recalledDate={recalledDate}
+        hasLatestToCopy={Boolean(latestSavedMeasurements)}
+        onCopyLatest={() => {
+          if (latestSavedMeasurements) {
+            setMeasurements({ ...latestSavedMeasurements })
+          }
+        }}
+      />
     </div>
   )
 }

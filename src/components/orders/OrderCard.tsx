@@ -1,12 +1,37 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, Trash2, MessageCircle, Gem, Scissors, Ruler, Calendar } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  MessageCircle,
+  Gem,
+  Scissors,
+  Ruler,
+  Calendar,
+  AlertTriangle,
+  Clock,
+  CreditCard,
+  Image as ImageIcon,
+  X,
+} from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import InvoiceButton from '@/components/invoice/InvoiceButton'
 import PartialDeliveryModal from '@/components/orders/PartialDeliveryModal'
+import OrderPaymentsModal from '@/components/orders/OrderPaymentsModal'
 import { usePro } from '@/components/providers/ProProvider'
+import {
+  WORKFLOW_STAGES,
+  ALL_MEASUREMENT_LABELS,
+  getGarmentLabel,
+  getStageMeta,
+  getDeadlineStatus,
+  getPaymentStatusLabel,
+  formatWhatsAppPhone,
+  WorkflowStage,
+} from '@/lib/tailoring'
 
 interface OrderItem {
   id: string
@@ -20,6 +45,7 @@ interface OrderItem {
 
 interface Order {
   id: string
+  shop_id?: string
   order_number?: number
   customer_name: string
   customer_phone: string | null
@@ -27,6 +53,18 @@ interface Order {
   amount_paid: number
   remaining_amount: number
   status: string
+  workflow_stage?: WorkflowStage | string | null
+  garment_type?: string | null
+  fabric_source?: string | null
+  fabric_meters?: number | null
+  fabric_color?: string | null
+  model_photos?: string[] | null
+  model_notes?: string | null
+  fabric_cost?: number
+  sewing_cost?: number
+  embroidery_cost?: number
+  accessories_cost?: number
+  profit_margin?: number
   created_at: string
   fitting_date?: string | null
   delivery_date?: string | null
@@ -42,50 +80,19 @@ interface Shop {
   phone: string | null
   address: string | null
   theme_color: string
+  logo_url?: string | null
 }
 
-const statusConfig: Record<string, { label: string; color: string }> = {
-  pending: {
-    label: 'في الخياطة ✂️',
-    color: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-  },
-  processing: {
-    label: 'في الخياطة ✂️',
-    color: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-  },
-  ready: {
-    label: 'جاهز للبروفة/التسليم ✨',
-    color: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  },
-  delivered: {
-    label: 'تم التسليم ✅',
-    color: 'bg-slate-800/70 text-slate-400 border-emerald-900/60',
-  },
-}
-
-
-const WORKSHOP_STAGES = [
+const ITEM_STAGES = [
   { key: 'received', label: 'استلام 📥' },
   { key: 'cutting', label: 'فصالة ✂️' },
+  { key: 'sewing', label: 'خياطة 🪡' },
   { key: 'embroidery', label: 'طرز / زواق 🧵' },
   { key: 'sfifa', label: 'سفيفة وعقاد 🪡' },
-  { key: 'fitting', label: 'جاهز للبروفة 👗' },
-  { key: 'finishing', label: 'تشطيب ومصلوح ✨' },
-  { key: 'ready', label: 'جاهز للتسليم ✅' },
+  { key: 'fitting', label: 'تجربة 👗' },
+  { key: 'alterations', label: 'تعديلات 🔧' },
+  { key: 'ready', label: 'جاهز ✅' },
 ]
-
-const MEASUREMENT_LABELS: Record<string, string> = {
-  quarter_chest: 'ربع الصدر',
-  quarter_waist: 'ربع الحزام',
-  quarter_hips: 'ربع الورك',
-  length: 'الطول',
-  shoulders: 'الكتاف',
-  sleeves: 'الكمام',
-  armhole: 'التركيز',
-  neck_hood: 'القب/الكول',
-  slit_hem: 'الفتحات',
-  fabric_note: 'الثوب/الزواقة',
-}
 
 export default function OrderCard({
   order,
@@ -99,55 +106,104 @@ export default function OrderCard({
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [isPaymentsOpen, setIsPaymentsOpen] = useState(false)
+  const [previewPhoto, setPreviewPhoto] = useState<string | null>(null)
 
   const supabase = createClient()
   const router = useRouter()
   const { isPro, openUpgradeModal } = usePro()
 
-  const status = statusConfig[order.status] || statusConfig['pending']
+  const currentStage = getStageMeta(
+    order.workflow_stage ||
+      (order.status === 'delivered'
+        ? 'delivered'
+        : order.status === 'ready'
+        ? 'ready'
+        : order.status === 'processing'
+        ? 'sewing'
+        : 'new')
+  )
+  const deadline = getDeadlineStatus(order.delivery_date, order.workflow_stage, order.status)
+  const paymentBadge = getPaymentStatusLabel(
+    Number(order.total_amount || 0),
+    Number(order.amount_paid || 0)
+  )
 
-  const formatWhatsappPhone = (rawPhone: string | null) => {
-    if (!rawPhone) return ''
-    let clean = rawPhone.replace(/[\s\-()]/g, '')
-    if (clean.startsWith('0')) {
-      clean = '212' + clean.substring(1)
-    } else if (clean.startsWith('+')) {
-      clean = clean.substring(1)
-    }
-    return clean
-  }
+  const orderNum = order.order_number
+    ? `#${String(order.order_number).padStart(3, '0')}`
+    : `#${order.id.slice(-5).toUpperCase()}`
 
-  const handleSendWhatsAppReady = () => {
+  const sendWhatsApp = (message: string, featureLabel: string) => {
     if (!isPro) {
-      openUpgradeModal('إشعارات الجاهزية عبر واتساب')
+      openUpgradeModal(featureLabel)
       return
     }
-
-    const cleanPhone = formatWhatsappPhone(order.customer_phone)
+    const cleanPhone = formatWhatsAppPhone(order.customer_phone)
     if (!cleanPhone) {
       alert('رقم هاتف الزبون غير متوفر في هذه الطلبية!')
       return
     }
-
-    const orderNum = order.order_number
-      ? `#${String(order.order_number).padStart(3, '0')}`
-      : `#${order.id.slice(-5).toUpperCase()}`
-
-    const creditLine =
-      Number(order.remaining_amount) > 0
-        ? `\n💰 الباقي المستحق عند الاستلام: ${Number(order.remaining_amount).toFixed(2)} د.م`
-        : '\n✅ الفاتورة مؤداة بالكامل'
-
-    const message = `السلام عليكم ${order.customer_name} 🌸،\n\nنخبركم أن طلبيتكم رقم ${orderNum} لدى محل خياطة "${shop.name}" أصبحت جاهزة للاستلام ✨.${creditLine}\n\nمرحباً بكم في أي وقت!`
-
     window.open(
       `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
       '_blank'
     )
   }
 
+  const handleSendWhatsAppConfirm = () => {
+    const deadlineLine = order.delivery_date ? `\n📅 تاريخ التسليم المتوقع: ${order.delivery_date}` : ''
+    const paidLine = `\n💵 العربون المدفوع: ${Number(order.amount_paid).toFixed(2)} د.م | الباقي: ${Number(order.remaining_amount).toFixed(2)} د.م`
+    sendWhatsApp(
+      `السلام عليكم ${order.customer_name} 🌸،\n\nتم تسجيل طلبيتكم رقم ${orderNum} (${getGarmentLabel(order.garment_type)}) بنجاح لدى "${shop.name}".${deadlineLine}${paidLine}\n\nشكراً على ثقتكم! ✂️✨`,
+      'رسالة تأكيد الطلبية عبر واتساب'
+    )
+  }
 
-  const handleStageChange = async (itemId: string, newStage: string) => {
+  const handleSendWhatsAppFitting = () => {
+    const fittingLine = order.fitting_date ? `\n📅 موعد التجربة: ${order.fitting_date}` : ''
+    sendWhatsApp(
+      `السلام عليكم ${order.customer_name} 🌸،\n\nنخبركم أن طلبيتكم رقم ${orderNum} لدى "${shop.name}" جاهزة الآن للتجربة (Essayage) 👗.${fittingLine}\n\nمرحباً بكم في المحل!`,
+      'دعوة الزبون للتجربة عبر واتساب'
+    )
+  }
+
+  const handleSendWhatsAppReady = () => {
+    const creditLine =
+      Number(order.remaining_amount) > 0
+        ? `\n💰 الباقي المستحق عند الاستلام: ${Number(order.remaining_amount).toFixed(2)} د.م`
+        : '\n✅ الفاتورة مؤداة بالكامل'
+    sendWhatsApp(
+      `السلام عليكم ${order.customer_name} 🌸،\n\nنخبركم أن طلبيتكم رقم ${orderNum} لدى "${shop.name}" أصبحت جاهزة للاستلام ✨.${creditLine}\n\nمرحباً بكم في أي وقت!`,
+      'إشعار الجاهزية عبر واتساب'
+    )
+  }
+
+  const handleSendWhatsAppDebtReminder = () => {
+    sendWhatsApp(
+      `السلام عليكم ${order.customer_name} 🌸،\n\nتذكير لطيف بخصوص الباقي المستحق عن طلبيتكم رقم ${orderNum} لدى "${shop.name}": ${Number(order.remaining_amount).toFixed(2)} د.م.\n\nشكراً لكم وجزاكم الله خيراً! 🙏`,
+      'تذكير بالباقي عبر واتساب'
+    )
+  }
+
+  const handleOrderWorkflowStageChange = async (newStage: WorkflowStage) => {
+    const meta = getStageMeta(newStage)
+    setLoading(true)
+    const { error } = await supabase
+      .from('orders')
+      .update({
+        workflow_stage: newStage,
+        status: meta.legacyStatus,
+      })
+      .eq('id', order.id)
+    setLoading(false)
+    if (!error) {
+      onUpdate()
+      router.refresh()
+    } else {
+      alert(`تعذر تحديث المرحلة: ${error.message}`)
+    }
+  }
+
+  const handleItemStageChange = async (itemId: string, newStage: string) => {
     const { error } = await supabase
       .from('order_items')
       .update({ workshop_stage: newStage })
@@ -168,39 +224,10 @@ export default function OrderCard({
     }
   }
 
-  const handleSendWhatsAppFitting = () => {
-    if (!isPro) {
-      openUpgradeModal('دعوة الزبون للبروفة عبر واتساب')
-      return
-    }
-    const cleanPhone = formatWhatsappPhone(order.customer_phone)
-    if (!cleanPhone) {
-      alert('رقم هاتف الزبون غير متوفر في هذه الطلبية!')
-      return
-    }
-    const orderNum = order.order_number
-      ? `#${String(order.order_number).padStart(3, '0')}`
-      : `#${order.id.slice(-5).toUpperCase()}`
-    const fittingLine = order.fitting_date
-      ? `
-📅 موعد البروفة: ${order.fitting_date}`
-      : ''
-    const message = `السلام عليكم ${order.customer_name} 🌸،
-
-نخبركم أن طلبيتكم رقم ${orderNum} لدى "${shop.name}" جاهزة الآن للبروفة (القياس الأولي) 👗.${fittingLine}
-
-مرحباً بكم في المحل!`
-    window.open(
-      `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
-      '_blank'
-    )
-  }
-
   const handleDeleteOrder = async () => {
     const confirmDelete = window.confirm(
-      `⚠️ هل أنت متأكد من حذف فاتورة الزبون "${order.customer_name}" نهائياً؟ هاد العملية لا يمكنك التراجع عليها!`
+      `⚠️ هل أنت متأكد من حذف طلبية الزبون "${order.customer_name}" نهائياً؟ لا يمكن التراجع عن هذا الإجراء!`
     )
-
     if (!confirmDelete) return
 
     setLoading(true)
@@ -217,15 +244,10 @@ export default function OrderCard({
 
   const handleAdvanceStatus = async () => {
     if (order.status === 'pending' || order.status === 'processing') {
-      setLoading(true)
-      await supabase.from('orders').update({ status: 'ready' }).eq('id', order.id)
-      setLoading(false)
-      onUpdate()
-      router.refresh()
+      await handleOrderWorkflowStageChange('ready')
       return
     }
 
-    // في الباقة المجانية: تسليم الطلبية كاملة مباشرة بدون التسليم الجزئي
     if (!isPro) {
       setLoading(true)
       const itemIds = (order.order_items || []).map((i) => i.id)
@@ -239,7 +261,8 @@ export default function OrderCard({
         .from('orders')
         .update({
           status: 'delivered',
-          delivered_to: `${order.customer_name} (كل القطع)`,
+          workflow_stage: 'delivered',
+          delivered_to: order.customer_name,
         })
         .eq('id', order.id)
       setLoading(false)
@@ -251,303 +274,374 @@ export default function OrderCard({
     setIsModalOpen(true)
   }
 
-  const handleFinalDelivery = async (
-    selectedItemIds: string[],
-    deliveredToPerson: string
-  ) => {
-    setIsModalOpen(false)
-    setLoading(true)
+  const dateObj = new Date(order.created_at)
+  const formattedDate = dateObj.toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  })
 
-    await supabase
-      .from('order_items')
-      .update({ is_delivered: true, delivered_at: new Date().toISOString() })
-      .in('id', selectedItemIds)
-
-    const { data: allItems } = await supabase
-      .from('order_items')
-      .select('is_delivered')
-      .eq('order_id', order.id)
-
-    const totalCount = allItems?.length || 0
-    const deliveredCount = allItems?.filter((i) => i.is_delivered).length || 0
-
-    const isFullyDelivered = totalCount === deliveredCount
-    const finalStatus = isFullyDelivered ? 'delivered' : 'partial'
-
-    await supabase
-      .from('orders')
-      .update({
-        status: finalStatus,
-        delivered_to: `${deliveredToPerson} (${isFullyDelivered ? 'كل القطع' : 'بعض القطع'})`,
-      })
-      .eq('id', order.id)
-
-    setLoading(false)
-    onUpdate()
-    router.refresh()
-  }
-
-  const hasPhone = Boolean(order.customer_phone && order.customer_phone.trim())
+  const modelPhotos = Array.isArray(order.model_photos) ? order.model_photos : []
 
   return (
     <div
-      className={`rounded-2xl border p-3.5 sm:p-4 w-full min-w-0 transition-all backdrop-blur-md ${
-        order.status === 'delivered'
-          ? 'bg-[#090D0B]/55 border-emerald-950/70/80 opacity-85'
-          : 'bg-[#090D0B]/90 border-amber-500/20 shadow-lg shadow-cyan-950/20 hover:border-amber-400/35'
+      className={`bg-[#101714] border rounded-2xl p-4 sm:p-5 transition-all space-y-3 ${
+        deadline.state === 'overdue'
+          ? 'border-rose-500/50 shadow-lg shadow-rose-950/20'
+          : deadline.state === 'due_soon'
+          ? 'border-amber-500/50 shadow-lg shadow-amber-950/20'
+          : 'border-emerald-950/70 hover:border-emerald-800/70'
       }`}
+      dir="rtl"
     >
-      {/* Top Row: Customer Info + Status + Expand Button */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-bold text-xs sm:text-sm shrink-0 border ${
-              order.status === 'delivered'
-                ? 'bg-slate-800/80 text-slate-400 border-emerald-900/60'
-                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-            }`}
-          >
-            {order.customer_name ? order.customer_name.charAt(0) : '🔑'}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-emerald-900/60 text-amber-400">
+              {orderNum}
+            </span>
+            <h3 className="font-black text-white text-base truncate">
+              {order.customer_name}
+            </h3>
+            {order.garment_type && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-emerald-950/80 text-emerald-300 border border-emerald-800/50">
+                {getGarmentLabel(order.garment_type)}
+              </span>
+            )}
+            <span
+              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${currentStage.color}`}
+            >
+              {currentStage.emoji} {currentStage.label}
+            </span>
+            {deadline.state === 'overdue' && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                <AlertTriangle size={12} />
+                {deadline.label}
+              </span>
+            )}
+            {deadline.state === 'due_soon' && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                <Clock size={12} />
+                {deadline.label}
+              </span>
+            )}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <p
-                className={`font-semibold text-xs sm:text-sm truncate ${
-                  order.status === 'delivered' ? 'text-slate-400' : 'text-white'
-                }`}
-              >
-                {order.customer_name}
-              </p>
-              {order.order_number && (
-                <span className="text-[10px] font-mono bg-slate-800 text-amber-300 px-1.5 py-0.5 rounded border border-emerald-900/60 shrink-0">
-                  #{String(order.order_number).padStart(3, '0')}
-                </span>
-              )}
-              {order.is_ui_split && (
-                <span className="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-bold shrink-0">
-                  جزء من طلب
-                </span>
-              )}
-            </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+            <span>📅 {formattedDate}</span>
             {order.customer_phone && (
-              <div className="flex items-center gap-1 mt-0.5 text-slate-400 text-[11px] sm:text-xs dir-ltr truncate">
-                {order.customer_phone}
-              </div>
+              <span dir="ltr" className="font-mono text-slate-300">
+                📞 {order.customer_phone}
+              </span>
+            )}
+            {order.fitting_date && (
+              <span className="text-pink-300 font-medium">
+                👗 تجربة: {order.fitting_date}
+              </span>
+            )}
+            {order.delivery_date && (
+              <span className="text-amber-300 font-medium">
+                ⏰ تسليم: {order.delivery_date}
+              </span>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+          <div className="text-left">
+            <div className="text-base font-black text-white font-mono">
+              {Number(order.total_amount).toFixed(2)} <span className="text-xs text-amber-400">د.م</span>
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono">
+              مدفوع: <span className="text-emerald-400">{Number(order.amount_paid).toFixed(2)}</span> | باقي:{' '}
+              <span className={Number(order.remaining_amount) > 0 ? 'text-rose-400 font-bold' : 'text-slate-400'}>
+                {Number(order.remaining_amount).toFixed(2)}
+              </span>
+            </div>
+          </div>
           <span
-            className={`text-[10px] sm:text-xs font-medium px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full border whitespace-nowrap ${status.color}`}
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${paymentBadge.color}`}
           >
-            {status.label}
+            {paymentBadge.label}
           </span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {WORKFLOW_STAGES.map((stage) => {
+          const isActive = currentStage.key === stage.key
+          return (
+            <button
+              key={stage.key}
+              type="button"
+              disabled={loading}
+              onClick={() => handleOrderWorkflowStageChange(stage.key)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap border transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
+                  : 'bg-[#090D0B] text-slate-400 border-emerald-950/70 hover:text-white hover:border-amber-500/40'
+              }`}
+            >
+              {stage.emoji} {stage.label}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-950/60">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsPaymentsOpen(true)}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <CreditCard size={14} />
+            <span>الدفعات ({Number(order.remaining_amount) > 0 ? 'إضافة دفعة' : 'مؤدى'})</span>
+          </button>
+
+          <InvoiceButton order={order as any} shop={shop} />
+
+          {order.status !== 'delivered' && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleAdvanceStatus}
+              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all cursor-pointer"
+            >
+              {order.status === 'ready' ? 'تسليم الطلبية ✅' : 'تحديد كـ جاهز ✨'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
-            className="p-1.5 text-slate-400 hover:text-amber-300 hover:bg-slate-800/70 rounded-lg transition-colors"
-            aria-label="تفاصيل الطلب"
+            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-emerald-900/60 text-xs font-bold flex items-center gap-1 cursor-pointer"
           >
-            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            <span>{expanded ? 'إخفاء التفاصيل' : 'التفاصيل والمقاسات'}</span>
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleDeleteOrder}
+            className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 cursor-pointer"
+            title="حذف الطلبية"
+          >
+            <Trash2 size={15} />
           </button>
         </div>
       </div>
 
-      {/* Expanded Order Items + Workshop Stage & Measurements */}
       {expanded && (
-        <div className="border-t border-emerald-950/70 mt-3 pt-3 space-y-3">
-          {order.order_items.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-xl bg-[#090D0B]/60 border border-emerald-950/70 p-2.5 space-y-2"
+        <div className="pt-3 border-t border-emerald-950/70 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSendWhatsAppConfirm}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              <div className="flex justify-between gap-2 text-xs sm:text-sm items-center">
-                <span
-                  className={`flex items-center gap-1.5 flex-wrap ${
-                    item.is_delivered
-                      ? 'line-through text-slate-500'
-                      : 'text-slate-200 font-medium'
-                  }`}
-                >
-                  {item.service_name} × {item.quantity}
-                  {item.is_delivered && (
-                    <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-normal">
-                      تخدات 📦
-                    </span>
-                  )}
-                </span>
-                <span
-                  className={`font-mono shrink-0 ${
-                    item.is_delivered ? 'text-slate-500' : 'text-amber-300 font-bold'
-                  }`}
-                >
-                  {item.price} د.م
-                </span>
-              </div>
+              <MessageCircle size={13} />
+              <span>تأكيد الطلبية</span>
+              {!isPro && <Gem size={11} className="text-amber-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleSendWhatsAppFitting}
+              className="px-3 py-1.5 rounded-xl bg-pink-500/10 hover:bg-pink-500/20 text-pink-300 border border-pink-500/30 font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Calendar size={13} />
+              <span>موعد التجربة</span>
+              {!isPro && <Gem size={11} className="text-amber-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleSendWhatsAppReady}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <MessageCircle size={13} />
+              <span>الطلبية جاهزة</span>
+              {!isPro && <Gem size={11} className="text-amber-400" />}
+            </button>
+            {Number(order.remaining_amount) > 0 && (
+              <button
+                type="button"
+                onClick={handleSendWhatsAppDebtReminder}
+                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageCircle size={13} />
+                <span>تذكير بالباقي</span>
+                {!isPro && <Gem size={11} className="text-amber-400" />}
+              </button>
+            )}
+          </div>
 
-              {!item.is_delivered && order.status !== 'delivered' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="flex items-center gap-1.5">
-                    <Scissors size={12} className="text-amber-400 shrink-0" />
+          {(order.fabric_source || order.fabric_meters || order.fabric_color || order.model_notes) && (
+            <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-1.5">
+              <div className="font-bold text-amber-400 flex items-center gap-1.5">
+                <Scissors size={13} />
+                <span>تفاصيل القماش والموديل</span>
+              </div>
+              <div className="flex flex-wrap gap-3 text-slate-300">
+                <span>
+                  مصدر القماش:{' '}
+                  <strong className="text-white">
+                    {order.fabric_source === 'tailor' ? 'من عند الخياط' : 'من عند الزبون'}
+                  </strong>
+                </span>
+                {Number(order.fabric_meters || 0) > 0 && (
+                  <span>
+                    الكمية: <strong className="text-white">{order.fabric_meters} متر</strong>
+                  </span>
+                )}
+                {order.fabric_color && (
+                  <span>
+                    اللون: <strong className="text-white">{order.fabric_color}</strong>
+                  </span>
+                )}
+              </div>
+              {order.model_notes && (
+                <p className="text-slate-400">ملاحظات الموديل: {order.model_notes}</p>
+              )}
+            </div>
+          )}
+
+          {modelPhotos.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-bold text-slate-300 flex items-center gap-1.5">
+                <ImageIcon size={13} className="text-amber-400" />
+                <span>صور الموديل المرجعية ({modelPhotos.length})</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {modelPhotos.map((url, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setPreviewPhoto(url)}
+                    className="w-16 h-16 rounded-xl overflow-hidden border border-emerald-900/70 hover:border-amber-400 transition-all cursor-pointer"
+                  >
+                    <img src={url} alt={`Model ${idx + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {order.measurements && Object.values(order.measurements).some(Boolean) && (
+            <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-2">
+              <div className="font-bold text-amber-400 flex items-center gap-1.5">
+                <Ruler size={13} />
+                <span>المقاسات المسجلة</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {Object.entries(order.measurements).map(([k, v]) => {
+                  if (!v) return null
+                  return (
+                    <div
+                      key={k}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#101714] border border-emerald-950/60 flex items-center justify-between"
+                    >
+                      <span className="text-slate-400 text-[11px]">
+                        {ALL_MEASUREMENT_LABELS[k] || k}
+                      </span>
+                      <span className="font-mono font-bold text-white">{v}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="font-bold text-slate-300">القطع والخدمات</div>
+            <div className="space-y-2">
+              {(order.order_items || []).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-[#090D0B] border border-emerald-950/70"
+                >
+                  <div>
+                    <span className={`font-bold ${item.is_delivered ? 'line-through text-slate-500' : 'text-white'}`}>
+                      {item.quantity}x {item.service_name}
+                    </span>
+                    <span className="mr-2 font-mono text-amber-400">
+                      {(item.price * item.quantity).toFixed(2)} د.م
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={item.workshop_stage || 'received'}
-                      onChange={(e) => handleStageChange(item.id, e.target.value)}
-                      className="w-full rounded-lg bg-[#101714] border border-emerald-900/60 px-2 py-1 text-slate-200 focus:border-amber-500 focus:outline-none"
+                      onChange={(e) => handleItemStageChange(item.id, e.target.value)}
+                      className="px-2 py-1 rounded-lg bg-[#101714] border border-emerald-900/60 text-[11px] text-slate-200"
                     >
-                      {WORKSHOP_STAGES.map((st) => (
+                      {ITEM_STAGES.map((st) => (
                         <option key={st.key} value={st.key}>
                           {st.label}
                         </option>
                       ))}
                     </select>
+                    <input
+                      type="text"
+                      defaultValue={item.artisan_name || ''}
+                      placeholder="اسم المعلم..."
+                      onBlur={(e) => handleArtisanSave(item.id, e.target.value)}
+                      className="w-28 px-2 py-1 rounded-lg bg-[#101714] border border-emerald-900/60 text-[11px] text-white placeholder-slate-500"
+                    />
                   </div>
-                  <input
-                    type="text"
-                    defaultValue={item.artisan_name || ''}
-                    placeholder="اسم الصانع / المعلم..."
-                    onBlur={(e) => handleArtisanSave(item.id, e.target.value)}
-                    className="w-full rounded-lg bg-[#101714] border border-emerald-900/60 px-2 py-1 text-slate-200 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                  />
                 </div>
-              )}
+              ))}
             </div>
-          ))}
-
-          {/* القياسات والملاحظات */}
-          {order.measurements && Object.values(order.measurements).some(Boolean) && (
-            <div className="rounded-xl bg-[#101714]/80 border border-amber-500/20 p-2.5 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
-                <Ruler size={13} />
-                <span>القياسات المحفوظة:</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 text-[10px]">
-                {Object.entries(order.measurements)
-                  .filter(([, v]) => Boolean(v))
-                  .map(([k, v]) => (
-                    <span
-                      key={k}
-                      className="px-2 py-0.5 rounded-md bg-[#090D0B] border border-emerald-900/60 text-slate-200"
-                    >
-                      {MEASUREMENT_LABELS[k] || k}: <strong className="text-amber-300">{v}</strong>
-                    </span>
-                  ))}
-              </div>
-            </div>
-          )}
+          </div>
 
           {order.notes && (
-            <p className="text-[11px] text-slate-300 bg-[#090D0B]/60 rounded-lg px-2.5 py-1.5 border border-emerald-950/70">
-              📝 {order.notes}
-            </p>
+            <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20 text-slate-300">
+              📝 ملاحظات: {order.notes}
+            </div>
           )}
         </div>
       )}
 
-      {/* Bottom Footer: Date & Price + Actions */}
-      <div className="px-2 py-2 mt-3 bg-[#101714]/70 rounded-xl flex flex-wrap items-center justify-between gap-2 border border-emerald-950/70/80 min-w-0">
-        <div className="flex items-center gap-2.5 text-[11px] shrink-0">
-          <span className="text-slate-400">
-            {new Date(order.created_at).toLocaleDateString('ar-MA')}
-          </span>
-          <span className="font-mono font-bold text-amber-300">
-            {Number(order.total_amount).toFixed(0)} د.م
-          </span>
-          {order.fitting_date && (
-            <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 px-1.5 py-0.5 rounded-md font-semibold">
-              <Calendar size={10} />
-              بروفة {order.fitting_date}
-            </span>
-          )}
-          {Number(order.remaining_amount) > 0 && (
-            <span className="text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/25 px-1.5 py-0.5 rounded-md font-semibold">
-              باقي {Number(order.remaining_amount).toFixed(0)} د.م
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          {order.status !== 'delivered' && (
-            <button
-              type="button"
-              onClick={handleDeleteOrder}
-              disabled={loading}
-              title="إلغاء وحذف الفاتورة"
-              className="p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-xl transition-colors border border-transparent hover:border-rose-500/25 disabled:opacity-50 shrink-0"
-            >
-              <Trash2 size={15} />
-            </button>
-          )}
-
-          {order.status !== 'delivered' && hasPhone && (
-            <button
-              type="button"
-              onClick={handleSendWhatsAppFitting}
-              title="دعوة الزبون للبروفة عبر واتساب"
-              className="flex items-center gap-1 text-[11px] sm:text-xs font-bold px-2 py-1.5 rounded-xl border bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25 transition-all whitespace-nowrap shrink-0"
-            >
-              <MessageCircle size={13} className="shrink-0" />
-              <span>بروفة</span>
-            </button>
-          )}
-
-          {order.status !== 'delivered' && hasPhone && (
-            <button
-              type="button"
-              onClick={handleSendWhatsAppReady}
-              title={
-                isPro
-                  ? 'إرسال إشعار الجاهزية عبر واتساب'
-                  : 'ميزة Pro — اضغط للترقية'
-              }
-              className={`flex items-center gap-1 text-[11px] sm:text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-all whitespace-nowrap shrink-0 ${
-                !isPro
-                  ? 'bg-slate-800/90 text-amber-300 border-amber-400/35 hover:border-amber-400/60'
-                  : order.status === 'ready'
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30 shadow-sm shadow-emerald-950/30'
-                  : 'bg-slate-800/80 text-emerald-300 border-emerald-900/60 hover:border-emerald-500/40 hover:bg-emerald-500/10'
-              }`}
-            >
-              <MessageCircle size={14} className="shrink-0" />
-              <span>واتساب</span>
-              {!isPro && (
-                <Gem
-                  size={12}
-                  className="text-amber-400 fill-amber-400/25 shrink-0"
-                />
-              )}
-            </button>
-          )}
-
-          <div className="shrink-0">
-            <InvoiceButton order={order} shop={shop} />
-          </div>
-
-          {order.status !== 'delivered' && (
-            <button
-              type="button"
-              onClick={handleAdvanceStatus}
-              disabled={loading}
-              className="text-[11px] sm:text-xs font-bold px-2.5 sm:px-3.5 py-1.5 rounded-xl border bg-gradient-to-r from-amber-500 to-emerald-600 text-white border-amber-400/30 hover:from-amber-400 hover:to-emerald-500 transition-all shadow-sm shadow-amber-950/40 whitespace-nowrap"
-            >
-              {loading
-                ? '...'
-                : order.status === 'ready'
-                ? isPro
-                  ? 'تسليم القطع ✅'
-                  : 'تسليم الطلبية ✅'
-                : 'جاهز للتسليم ✨'}
-            </button>
-          )}
-        </div>
-      </div>
-
       <PartialDeliveryModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        orderItems={order.order_items}
-        onConfirm={handleFinalDelivery}
+        order={order as any}
+        onSuccess={() => {
+          onUpdate()
+          router.refresh()
+        }}
       />
+
+      <OrderPaymentsModal
+        isOpen={isPaymentsOpen}
+        onClose={() => setIsPaymentsOpen(false)}
+        order={order}
+        onPaymentAdded={() => {
+          onUpdate()
+          router.refresh()
+        }}
+      />
+
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-[110] bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewPhoto(null)}
+            className="absolute top-4 left-4 p-2 rounded-full bg-slate-900 text-white"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={previewPhoto}
+            alt="صورة الموديل"
+            className="max-w-full max-h-[85vh] rounded-2xl border border-amber-500/40 object-contain"
+          />
+        </div>
+      )}
     </div>
   )
 }

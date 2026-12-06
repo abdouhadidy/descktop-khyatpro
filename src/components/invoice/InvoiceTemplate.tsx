@@ -3,6 +3,7 @@
 import React from 'react'
 import { usePro } from '@/components/providers/ProProvider'
 import BarcodeSVG from '@/components/invoice/BarcodeSVG'
+import { getGarmentLabel, getPaymentStatusLabel } from '@/lib/tailoring'
 
 interface OrderItem {
   id: string
@@ -27,6 +28,16 @@ interface InvoiceProps {
     status: string
     created_at: string
     delivery_date: string | null
+    fitting_date?: string | null
+    garment_type?: string | null
+    fabric_source?: string | null
+    fabric_meters?: number | null
+    fabric_color?: string | null
+    fabric_cost?: number
+    sewing_cost?: number
+    embroidery_cost?: number
+    accessories_cost?: number
+    profit_margin?: number
     measurements?: Record<string, string> | null
     notes?: string | null
     order_items: OrderItem[]
@@ -79,6 +90,18 @@ export default function InvoiceTemplate({
     pages.push(allItems.slice(i, i + ITEMS_PER_PAGE))
   }
   if (pages.length === 0) pages.push([])
+
+  const hasCostBreakdown =
+    Number(order.fabric_cost || 0) > 0 ||
+    Number(order.sewing_cost || 0) > 0 ||
+    Number(order.embroidery_cost || 0) > 0 ||
+    Number(order.accessories_cost || 0) > 0 ||
+    Number(order.profit_margin || 0) > 0
+
+  const payStatus = getPaymentStatusLabel(
+    Number(order.total_amount || 0),
+    Number(order.amount_paid || 0)
+  )
 
   return (
     <div
@@ -153,7 +176,6 @@ export default function InvoiceTemplate({
               fontSize: isEffectiveThermal58 ? '10px' : '11px',
             }}
           >
-            {/* Header Dynamique */}
             <div
               style={{
                 display: 'flex',
@@ -187,11 +209,11 @@ export default function InvoiceTemplate({
                   color: '#000',
                 }}
               >
-                {shop.name ? shop.name.toUpperCase() : 'PRESSING'}
+                {shop.name ? shop.name.toUpperCase() : 'KHAYATPRO'}
               </h3>
 
               <span style={{ fontSize: '9px', color: '#333' }}>
-                تصبين وتنظيف الملابس
+                خياطة تقليدية وعصرية
               </span>
 
               {isPro && shop.address && (
@@ -218,7 +240,7 @@ export default function InvoiceTemplate({
                   paddingTop: '3px',
                 }}
               >
-                <span style={{ fontWeight: 'bold' }}>فاتورة: N° {orderNum}</span>
+                <span style={{ fontWeight: 'bold' }}>وصل: N° {orderNum}</span>
                 <span style={{ fontWeight: 'bold' }}>{formattedDate}</span>
               </div>
               <div
@@ -233,9 +255,41 @@ export default function InvoiceTemplate({
                   <span dir="ltr">{order.customer_phone}</span>
                 )}
               </div>
+
+              {(order.garment_type || order.fabric_source || order.fitting_date || order.delivery_date) && (
+                <div
+                  style={{
+                    width: '100%',
+                    textAlign: 'right',
+                    fontSize: isEffectiveThermal58 ? '8.5px' : '9.5px',
+                    borderTop: '1px dotted #ccc',
+                    marginTop: '2px',
+                    paddingTop: '2px',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {order.garment_type && (
+                    <div>اللباس: {getGarmentLabel(order.garment_type)}</div>
+                  )}
+                  {order.fabric_source && (
+                    <div>
+                      القماش: {order.fabric_source === 'tailor' ? 'من عند الخياط' : 'من عند الزبون'}
+                      {order.fabric_meters ? ` (${order.fabric_meters} م)` : ''}
+                      {order.fabric_color ? ` — ${order.fabric_color}` : ''}
+                    </div>
+                  )}
+                  {order.fitting_date && (
+                    <div>موعد التجربة: {order.fitting_date}</div>
+                  )}
+                  {order.delivery_date && (
+                    <div style={{ fontWeight: 'bold' }}>
+                      تاريخ التسليم: {order.delivery_date}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Table des Services */}
             <div
               style={{
                 border: '1px solid #000',
@@ -267,15 +321,15 @@ export default function InvoiceTemplate({
                         width: '25px',
                       }}
                     >
-                      د
+                      العدد
                     </th>
                     <th
                       style={{ padding: '3px 4px', borderLeft: '1px solid #000' }}
                     >
-                      الخدمة
+                      التفصيل
                     </th>
                     <th
-                      style={{ padding: '3px 4px', textAlign: 'left', width: '50px' }}
+                      style={{ padding: '3px 4px', textAlign: 'left', width: '52px' }}
                     >
                       الثمن
                     </th>
@@ -330,7 +384,50 @@ export default function InvoiceTemplate({
               </table>
             </div>
 
-            {/* Total + Barcode + Footer Text */}
+            {isLastPage && hasCostBreakdown && (
+              <div
+                style={{
+                  border: '1px dashed #999',
+                  padding: '3px 4px',
+                  fontSize: isEffectiveThermal58 ? '8.5px' : '9.5px',
+                  marginTop: '2px',
+                  lineHeight: 1.4,
+                }}
+              >
+                <div style={{ fontWeight: 'bold', marginBottom: '1px' }}>تفصيل الثمن:</div>
+                {Number(order.fabric_cost || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>القماش:</span>
+                    <span dir="ltr">{Number(order.fabric_cost).toFixed(2)} د.م</span>
+                  </div>
+                )}
+                {Number(order.sewing_cost || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>الخياطة (Façon):</span>
+                    <span dir="ltr">{Number(order.sewing_cost).toFixed(2)} د.م</span>
+                  </div>
+                )}
+                {Number(order.embroidery_cost || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>التطريز / الصنعة:</span>
+                    <span dir="ltr">{Number(order.embroidery_cost).toFixed(2)} د.م</span>
+                  </div>
+                )}
+                {Number(order.accessories_cost || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>الإكسسوارات:</span>
+                    <span dir="ltr">{Number(order.accessories_cost).toFixed(2)} د.م</span>
+                  </div>
+                )}
+                {Number(order.profit_margin || 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>هامش الربح:</span>
+                    <span dir="ltr">{Number(order.profit_margin).toFixed(2)} د.م</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div
               style={{
                 display: 'flex',
@@ -360,7 +457,7 @@ export default function InvoiceTemplate({
                   >
                     <span>المجموع:</span>
                     <span dir="ltr" style={{ fontWeight: 'bold' }}>
-                      {order.total_amount.toFixed(2)} د.م
+                      {Number(order.total_amount).toFixed(2)} MAD
                     </span>
                   </div>
                   <div
@@ -370,8 +467,8 @@ export default function InvoiceTemplate({
                       width: '100%',
                     }}
                   >
-                    <span>المؤدى:</span>
-                    <span dir="ltr">{order.amount_paid.toFixed(2)} د.م</span>
+                    <span>العربون / المؤدى:</span>
+                    <span dir="ltr">{Number(order.amount_paid).toFixed(2)} MAD</span>
                   </div>
                   <div
                     style={{
@@ -384,12 +481,22 @@ export default function InvoiceTemplate({
                     }}
                   >
                     <span>الباقي:</span>
-                    <span dir="ltr">{order.remaining_amount.toFixed(2)} د.م</span>
+                    <span dir="ltr">{Number(order.remaining_amount).toFixed(2)} MAD</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      width: '100%',
+                      fontSize: '9px',
+                    }}
+                  >
+                    <span>حالة الدفع:</span>
+                    <span style={{ fontWeight: 'bold' }}>{payStatus.label}</span>
                   </div>
                 </div>
               )}
 
-              {/* كود بار الفاتورة */}
               {isLastPage && <BarcodeSVG value={orderNum} height={32} />}
 
               <div style={{ textAlign: 'center', marginTop: '4px' }}>
@@ -401,7 +508,7 @@ export default function InvoiceTemplate({
                     margin: 0,
                   }}
                 >
-                  {shop.footer_text || '⚠️ بعد 3 أشهر لسنا مسؤولين عن الضياع'}
+                  {shop.footer_text || 'شكراً على ثقتكم — KhayatPro'}
                 </p>
                 {!isPro && (
                   <p

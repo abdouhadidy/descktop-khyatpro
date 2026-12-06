@@ -6,62 +6,30 @@ import {
   ArrowRight,
   User,
   Phone,
+  MapPin,
   CreditCard,
   ShoppingBag,
-  CheckCircle2,
-  Clock,
-  TrendingUp,
   Loader2,
-  FileText,
-  X,
-  Gem,
-  Lock,
+  Ruler,
+  Plus,
+  Copy,
+  Save,
+  CheckCircle2,
+  Edit3,
+  MessageCircle,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { usePro, ProBadge } from '@/components/providers/ProProvider'
-
-const statusConfig: Record<string, { label: string; color: string }> = {
-  pending: {
-    label: 'في الخياطة ✂️',
-    color: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  },
-  processing: {
-    label: 'في الخياطة ✂️',
-    color: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  },
-  ready: {
-    label: 'جاهز للبروفة/التسليم ✨',
-    color: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  },
-  delivered: {
-    label: 'تم التسليم ✅',
-    color: 'bg-slate-800 text-slate-400 border-emerald-900/60',
-  },
-}
-
-interface OrderItem {
-  id: string
-  service_name: string
-  quantity: number
-  price: number
-  is_delivered?: boolean
-  delivered_at?: string | null
-  delivered_to?: string | null
-}
-
-interface Order {
-  id: string
-  order_number?: string | number | null
-  created_at: string
-  total_amount: number
-  amount_paid: number
-  remaining_amount: number
-  status: string
-  customer_name?: string
-  customer_phone?: string | null
-  delivered_to?: string | null
-  order_items: OrderItem[]
-}
+import { CustomerMeasurementRow, CustomerRow } from '@/lib/types/database'
+import {
+  ALL_MEASUREMENT_LABELS,
+  GarmentType,
+  getGarmentLabel,
+  getStageMeta,
+  getPaymentStatusLabel,
+  formatWhatsAppPhone,
+} from '@/lib/tailoring'
+import MeasurementModal from '@/components/orders/MeasurementModal'
+import OrderPaymentsModal from '@/components/orders/OrderPaymentsModal'
 
 const formatDateTimeClean = (dateString: string) => {
   const d = new Date(dateString)
@@ -78,449 +46,553 @@ export default function CustomerProfilePage() {
   const { id } = useParams()
   const router = useRouter()
   const supabase = createClient()
-  const { isPro, openUpgradeModal } = usePro()
 
   const [loading, setLoading] = useState(true)
-  const [customerInfo, setCustomerInfo] = useState({ name: '', phone: '' })
-  const [orders, setOrders] = useState<Order[]>([])
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
+  const [shopId, setShopId] = useState<string | null>(null)
+  const [customer, setCustomer] = useState<CustomerRow | null>(null)
+  const [fallbackInfo, setFallbackInfo] = useState({ name: '', phone: '' })
+  const [orders, setOrders] = useState<any[]>([])
+  const [measurementsHistory, setMeasurementsHistory] = useState<CustomerMeasurementRow[]>([])
+  const [activeTab, setActiveTab] = useState<'orders' | 'measurements'>('orders')
 
-  useEffect(() => {
-    const fetchCustomerData = async () => {
-      if (!id) return
-      setLoading(true)
+  const [isEditingProfile, setIsEditingProfile] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editPhone, setEditPhone] = useState('')
+  const [editCity, setEditCity] = useState('')
+  const [editNotes, setEditNotes] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
 
-      try {
-        const rawParam = decodeURIComponent(String(id).trim())
+  const [isMeasModalOpen, setIsMeasModalOpen] = useState(false)
+  const [measGarmentType, setMeasGarmentType] = useState<GarmentType>('djellaba_caftan')
+  const [measValues, setMeasValues] = useState<Record<string, string>>({})
+  const [measNotes, setMeasNotes] = useState('')
+  const [savingMeas, setSavingMeas] = useState(false)
 
-        // 1) دعم الزبون العابر المنفرد عبر order-<id>
-        if (rawParam.startsWith('order-')) {
-          const orderId = rawParam.replace('order-', '')
-          const { data: singleOrder } = await supabase
-            .from('orders')
-            .select(
-              `*, order_items (id, service_name, quantity, price, is_delivered, delivered_at, delivered_to)`
-            )
-            .eq('id', orderId)
-            .maybeSingle()
+  const [paymentOrder, setPaymentOrder] = useState<any | null>(null)
 
-          if (singleOrder) {
-            setCustomerInfo({
-              name: singleOrder.customer_name || 'زبون عابر',
-              phone: singleOrder.customer_phone || 'بدون هاتف',
-            })
-            setOrders([singleOrder])
-          }
-          setLoading(false)
-          return
-        }
+  const fetchCustomerData = async () => {
+    if (!id) return
+    setLoading(true)
 
-        // 2) البحث برقم الهاتف أو الاسم
-        const { data: latestOrder } = await supabase
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
+
+      const { data: shopData } = await supabase
+        .from('shops')
+        .select('id')
+        .eq('owner_id', user.id)
+        .single()
+      if (shopData) setShopId(shopData.id)
+
+      const rawParam = decodeURIComponent(String(id).trim())
+
+      if (rawParam.startsWith('order-')) {
+        const orderId = rawParam.replace('order-', '')
+        const { data: singleOrder } = await supabase
           .from('orders')
-          .select('customer_name, customer_phone')
-          .eq('customer_phone', rawParam)
-          .order('created_at', { ascending: false })
-          .limit(1)
+          .select(`*, order_items (*)`)
+          .eq('id', orderId)
           .maybeSingle()
 
-        let targetName = latestOrder?.customer_name || ''
-        if (!targetName && isNaN(Number(rawParam))) {
-          targetName = rawParam
+        if (singleOrder) {
+          setFallbackInfo({
+            name: singleOrder.customer_name || 'زبون عابر',
+            phone: singleOrder.customer_phone || 'بدون هاتف',
+          })
+          setOrders([singleOrder])
         }
-
-        if (latestOrder?.customer_phone) {
-          const { data: allByPhone } = await supabase
-            .from('orders')
-            .select(
-              `*, order_items (id, service_name, quantity, price, is_delivered, delivered_at, delivered_to)`
-            )
-            .eq('customer_phone', rawParam)
-            .order('created_at', { ascending: false })
-
-          if (allByPhone) {
-            setCustomerInfo({
-              name: targetName || 'زبون',
-              phone: rawParam,
-            })
-            setOrders(allByPhone)
-            setLoading(false)
-            return
-          }
-        }
-
-        if (targetName) {
-          const { data: allByName } = await supabase
-            .from('orders')
-            .select(
-              `*, order_items (id, service_name, quantity, price, is_delivered, delivered_at, delivered_to)`
-            )
-            .eq('customer_name', targetName)
-            .order('created_at', { ascending: false })
-
-          if (allByName) {
-            setCustomerInfo({
-              name: targetName,
-              phone: allByName[0]?.customer_phone || 'بدون هاتف',
-            })
-            setOrders(allByName)
-          }
-        }
-      } catch (err) {
-        console.error('Error loading customer profile:', err)
-      } finally {
         setLoading(false)
+        return
       }
-    }
 
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawParam)
+      let foundCustomer: CustomerRow | null = null
+
+      if (isUuid) {
+        const { data: cData } = await supabase
+          .from('customers')
+          .select('*')
+          .eq('id', rawParam)
+          .maybeSingle()
+        if (cData) foundCustomer = cData as CustomerRow
+      } else if (shopData) {
+        const { data: cByPhone } = await supabase
+          .from('customers')
+          .select('*')
+          .eq('shop_id', shopData.id)
+          .or(`phone.eq.${rawParam},name.eq.${rawParam}`)
+          .limit(1)
+          .maybeSingle()
+        if (cByPhone) foundCustomer = cByPhone as CustomerRow
+      }
+
+      if (foundCustomer) {
+        setCustomer(foundCustomer)
+        setEditName(foundCustomer.name)
+        setEditPhone(foundCustomer.phone || '')
+        setEditCity(foundCustomer.city || '')
+        setEditNotes(foundCustomer.notes || '')
+
+        const { data: custOrders } = await supabase
+          .from('orders')
+          .select(`*, order_items (*)`)
+          .eq('shop_id', foundCustomer.shop_id)
+          .or(
+            foundCustomer.phone
+              ? `customer_id.eq.${foundCustomer.id},customer_phone.eq.${foundCustomer.phone}`
+              : `customer_id.eq.${foundCustomer.id},customer_name.eq.${foundCustomer.name}`
+          )
+          .order('created_at', { ascending: false })
+
+        setOrders(custOrders || [])
+
+        const { data: measData } = await supabase
+          .from('customer_measurements')
+          .select('*')
+          .eq('shop_id', foundCustomer.shop_id)
+          .or(
+            foundCustomer.phone
+              ? `customer_id.eq.${foundCustomer.id},customer_phone.eq.${foundCustomer.phone}`
+              : `customer_id.eq.${foundCustomer.id},customer_name.eq.${foundCustomer.name}`
+          )
+          .order('measured_at', { ascending: false })
+
+        setMeasurementsHistory((measData as CustomerMeasurementRow[]) || [])
+      }
+    } catch (err) {
+      console.error('Error loading customer profile:', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
     fetchCustomerData()
-  }, [id, supabase])
+  }, [id])
 
-  const totalOrdersCount = orders.length
-  const totalPaid = orders.reduce((sum, o) => sum + (Number(o.amount_paid) || 0), 0)
-  const totalCredit = orders.reduce(
-    (sum, o) => sum + (Number(o.remaining_amount) || 0),
-    0
-  )
-
-  const pendingItems: { name: string; qty: number; status: string }[] = []
-  const deliveredItems: {
-    name: string
-    qty: number
-    date: string
-    recipient: string
-  }[] = []
-
-  orders.forEach((order) => {
-    if (order.order_items && Array.isArray(order.order_items)) {
-      order.order_items.forEach((item) => {
-        const itemName = item.service_name || 'قطعة غير معرفة'
-        const itemQty = item.quantity || 1
-        const isItemDelivered = item.is_delivered || order.status === 'delivered'
-
-        if (isItemDelivered) {
-          deliveredItems.push({
-            name: itemName,
-            qty: itemQty,
-            date: formatDateTimeClean(item.delivered_at || order.created_at),
-            recipient: item.delivered_to || order.delivered_to || 'الزبون نفسه',
-          })
-        } else {
-          pendingItems.push({
-            name: itemName,
-            qty: itemQty,
-            status: order.status,
-          })
-        }
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!customer || !editName.trim()) return
+    setSavingProfile(true)
+    const { error } = await supabase
+      .from('customers')
+      .update({
+        name: editName.trim(),
+        phone: editPhone.trim() || null,
+        city: editCity.trim() || null,
+        notes: editNotes.trim() || null,
+        updated_at: new Date().toISOString(),
       })
+      .eq('id', customer.id)
+
+    setSavingProfile(false)
+    if (!error) {
+      setIsEditingProfile(false)
+      fetchCustomerData()
+    } else {
+      alert(`تعذر تحديث بيانات الزبون: ${error.message}`)
     }
-  })
+  }
+
+  const handleSaveNewMeasurementVersion = async () => {
+    if (!customer || !shopId) return
+    if (!Object.values(measValues).some(Boolean)) {
+      alert('المرجو إدخال قياس واحد على الأقل.')
+      return
+    }
+    setSavingMeas(true)
+    const { error } = await supabase.from('customer_measurements').insert({
+      shop_id: shopId,
+      customer_id: customer.id,
+      customer_name: customer.name,
+      customer_phone: customer.phone,
+      garment_type: measGarmentType,
+      label: `قياس ${getGarmentLabel(measGarmentType)}`,
+      measurements: measValues,
+      notes: measNotes.trim() || null,
+      measured_at: new Date().toISOString(),
+    })
+    setSavingMeas(false)
+
+    if (!error) {
+      setIsMeasModalOpen(false)
+      setMeasValues({})
+      setMeasNotes('')
+      fetchCustomerData()
+    } else {
+      alert(`تعذر حفظ القياس: ${error.message}`)
+    }
+  }
+
+  const handleCopyMeasurementToNew = (row: CustomerMeasurementRow) => {
+    setMeasGarmentType((row.garment_type as GarmentType) || 'djellaba_caftan')
+    setMeasValues({ ...(row.measurements || {}) })
+    setMeasNotes(row.notes || '')
+    setIsMeasModalOpen(true)
+  }
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
-        <Loader2 size={28} className="animate-spin text-amber-400" />
-        <p className="text-xs">جاري تحميل كشف الحساب...</p>
+      <div className="flex items-center justify-center py-20" dir="rtl">
+        <Loader2 className="animate-spin text-amber-400" size={26} />
       </div>
     )
   }
 
+  const displayName = customer?.name || fallbackInfo.name || 'زبون'
+  const displayPhone = customer?.phone || fallbackInfo.phone || ''
+  const totalSpent = orders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0)
+  const totalDebt = orders.reduce((acc, o) => acc + Number(o.remaining_amount || 0), 0)
+
   return (
-    <div className="space-y-5 text-slate-100 max-w-5xl mx-auto" dir="rtl">
-      {/* Header */}
-      <div className="bg-gradient-to-br from-[#090D0B] via-[#101714] to-[#082F49] border border-amber-500/25 rounded-2xl p-5 shadow-lg shadow-cyan-950/20">
+    <div className="p-3 sm:p-4 lg:p-6 space-y-4 w-full max-w-full min-w-0 text-slate-100" dir="rtl">
+      <div className="flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => router.back()}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-cyan-200 mb-4"
+          onClick={() => router.push('/dashboard/customers')}
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 hover:text-amber-400 cursor-pointer"
         >
-          <ArrowRight size={15} />
-          <span>رجوع لقائمة الزبناء</span>
+          <ArrowRight size={16} />
+          <span>العودة لقائمة الزبناء</span>
         </button>
+      </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300 shrink-0">
-              <User size={24} />
+      <div className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center font-black text-lg shrink-0">
+              <User size={22} />
             </div>
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-black text-white">
-                  {customerInfo.name || 'كشف حساب الزبون'}
-                </h1>
-                <ProBadge />
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-1 dir-ltr w-fit">
-                <Phone size={12} className="text-amber-400" />
-                <span>{customerInfo.phone}</span>
+              <h1 className="text-lg font-black text-white">{displayName}</h1>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 mt-0.5">
+                {displayPhone && (
+                  <span dir="ltr" className="flex items-center gap-1 font-mono text-slate-200">
+                    <Phone size={12} className="text-emerald-400" />
+                    {displayPhone}
+                  </span>
+                )}
+                {customer?.city && (
+                  <span className="flex items-center gap-1 text-amber-300">
+                    <MapPin size={12} />
+                    {customer.city}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="text-xs bg-[#101714]/80 border border-emerald-950/70 px-3.5 py-2 rounded-xl">
-            <span className="text-slate-400">عدد الطلبيات: </span>
-            <span className="font-bold text-amber-300">{totalOrdersCount}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {displayPhone && (
+              <a
+                href={`https://wa.me/${formatWhatsAppPhone(displayPhone)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1.5"
+              >
+                <MessageCircle size={14} />
+                <span>واتساب</span>
+              </a>
+            )}
+            {customer && (
+              <button
+                type="button"
+                onClick={() => setIsEditingProfile(!isEditingProfile)}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit3 size={14} />
+                <span>تعديل البروفايل</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {customer?.notes && !isEditingProfile && (
+          <div className="p-3 rounded-xl bg-[#090D0B] border border-emerald-950/70 text-xs text-slate-300">
+            📝 {customer.notes}
+          </div>
+        )}
+
+        {isEditingProfile && customer && (
+          <form
+            onSubmit={handleSaveProfile}
+            className="p-3.5 rounded-xl bg-[#090D0B] border border-amber-500/30 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                placeholder="الاسم"
+                className="px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white"
+              />
+              <input
+                type="tel"
+                dir="ltr"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                placeholder="الهاتف"
+                className="px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white font-mono text-right"
+              />
+              <input
+                type="text"
+                value={editCity}
+                onChange={(e) => setEditCity(e.target.value)}
+                placeholder="المدينة"
+                className="px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white"
+              />
+            </div>
+            <textarea
+              rows={2}
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              placeholder="ملاحظات..."
+              className="w-full px-3 py-2 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingProfile(false)}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-4 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-black flex items-center gap-1 cursor-pointer"
+              >
+                <Save size={13} />
+                <span>حفظ التعديلات</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-emerald-950/70">
+          <div className="p-3 rounded-xl bg-[#090D0B] border border-emerald-950/70">
+            <div className="text-[11px] text-slate-400 flex items-center gap-1">
+              <ShoppingBag size={12} className="text-amber-400" />
+              <span>الطلبيات</span>
+            </div>
+            <div className="text-base font-black text-white mt-0.5">{orders.length}</div>
+          </div>
+          <div className="p-3 rounded-xl bg-[#090D0B] border border-emerald-950/70">
+            <div className="text-[11px] text-slate-400">مجموع المعاملات</div>
+            <div className="text-base font-black text-emerald-400 font-mono mt-0.5">
+              {totalSpent.toFixed(2)} <span className="text-[10px]">د.م</span>
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-[#090D0B] border border-emerald-950/70">
+            <div className="text-[11px] text-slate-400">الباقي / الكريدي</div>
+            <div
+              className={`text-base font-black font-mono mt-0.5 ${
+                totalDebt > 0 ? 'text-rose-400' : 'text-slate-400'
+              }`}
+            >
+              {totalDebt.toFixed(2)} <span className="text-[10px]">د.م</span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* 🔒 قفل الباقة المجانية */}
-      {!isPro ? (
-        <div className="rounded-3xl bg-[#090D0B]/90 border border-amber-400/30 p-6 sm:p-10 text-center shadow-2xl shadow-amber-950/20 max-w-2xl mx-auto">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400/20 to-yellow-500/10 border border-amber-400/40 flex items-center justify-center mx-auto mb-4">
-            <Gem size={32} className="text-amber-400" />
-          </div>
-          <h3 className="text-lg sm:text-xl font-black text-white flex items-center justify-center gap-2">
-            <Lock size={18} className="text-amber-400" />
-            <span>كشف الحساب وتتبع الكريدي خاص بباقة Pro</span>
-          </h3>
-          <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
-            في باقة Pro كتشوف سجل الديون المتبقية، جميع القطع اللي باقية فالمحل أو تسلمات، وتفاصيل فواتير كل زبون وزبون عابر بالتاريخ والساعة.
-          </p>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 bg-[#101714] p-1 rounded-xl border border-emerald-950/70">
           <button
             type="button"
-            onClick={() => openUpgradeModal('كشف الحساب وتتبع الكريدي الكامل')}
-            className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-2xl font-bold text-sm text-slate-950 bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 shadow-lg transition-all"
+            onClick={() => setActiveTab('orders')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+              activeTab === 'orders' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            }`}
           >
-            <Gem size={16} />
-            <span>افتح كشف الحساب — باقة Pro</span>
+            الطلبيات ({orders.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('measurements')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+              activeTab === 'measurements'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            سجل المقاسات ({measurementsHistory.length})
           </button>
         </div>
-      ) : (
-        <>
-          {/* KPI Summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-[#090D0B]/90 border border-amber-500/20 rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center shrink-0">
-                <ShoppingBag size={18} />
-              </div>
-              <div>
-                <p className="text-xs text-slate-400">إجمالي الطلبيات</p>
-                <p className="text-lg font-black text-white">{totalOrdersCount}</p>
-              </div>
-            </div>
 
-            <div className="bg-[#090D0B]/90 border border-emerald-500/20 rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
-                <TrendingUp size={18} />
-              </div>
-              <div>
-                <p className="text-xs text-slate-400">المبلغ المؤدى</p>
-                <p className="text-lg font-black text-emerald-300 font-mono">
-                  {totalPaid.toFixed(2)} د.م
-                </p>
-              </div>
-            </div>
+        {customer && (
+          <button
+            type="button"
+            onClick={() => {
+              setMeasValues({})
+              setMeasNotes('')
+              setIsMeasModalOpen(true)
+            }}
+            className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus size={14} />
+            <span>إضافة قياس جديد</span>
+          </button>
+        )}
+      </div>
 
-            <div className="bg-[#090D0B]/90 border border-rose-500/20 rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center justify-center shrink-0">
-                <CreditCard size={18} />
-              </div>
-              <div>
-                <p className="text-xs text-slate-400">الباقي (الكريدي)</p>
-                <p className="text-lg font-black text-rose-400 font-mono">
-                  {totalCredit.toFixed(2)} د.م
-                </p>
-              </div>
+      {activeTab === 'orders' ? (
+        <div className="space-y-2.5">
+          {orders.length === 0 ? (
+            <div className="bg-[#101714] rounded-2xl border border-emerald-950/70 p-8 text-center text-xs text-slate-400">
+              لا توجد طلبيات مسجلة لهذا الزبون بعد.
             </div>
-          </div>
-
-          {/* Pending vs Delivered Items */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-[#090D0B]/90 border border-amber-500/20 rounded-2xl p-4 sm:p-5">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-3 pb-2 border-b border-emerald-950/70">
-                <Clock size={16} className="text-amber-400" />
-                <span>القطع التي ما زالت في المحل ({pendingItems.length})</span>
-              </h3>
-              {pendingItems.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">
-                  لا توجد قطع معلقة حالياً
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto">
-                  {pendingItems.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between bg-[#101714]/70 border border-emerald-950/70 px-3 py-2 rounded-xl text-xs"
-                    >
-                      <span className="font-semibold text-slate-200">
-                        {item.name} × {item.qty}
+          ) : (
+            orders.map((o) => {
+              const stage = getStageMeta(o.workflow_stage || o.status)
+              const payBadge = getPaymentStatusLabel(
+                Number(o.total_amount || 0),
+                Number(o.amount_paid || 0)
+              )
+              return (
+                <div
+                  key={o.id}
+                  className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono font-bold text-amber-400">
+                        #{String(o.order_number || '').padStart(3, '0')}
                       </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full border text-[10px] ${
-                          (statusConfig[item.status] || statusConfig.pending).color
-                        }`}
-                      >
-                        {(statusConfig[item.status] || statusConfig.pending).label}
+                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${stage.color}`}>
+                        {stage.emoji} {stage.label}
+                      </span>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${payBadge.color}`}>
+                        {payBadge.label}
                       </span>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="text-xs text-slate-400">
+                      {formatDateTimeClean(o.created_at)} — {getGarmentLabel(o.garment_type)}
+                    </div>
+                  </div>
 
-            <div className="bg-[#090D0B]/90 border border-amber-500/20 rounded-2xl p-4 sm:p-5">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-3 pb-2 border-b border-emerald-950/70">
-                <CheckCircle2 size={16} className="text-emerald-400" />
-                <span>القطع المسلمة ({deliveredItems.length})</span>
-              </h3>
-              {deliveredItems.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">
-                  لم يتم تسليم أي قطعة بعد
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto">
-                  {deliveredItems.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between bg-[#101714]/70 border border-emerald-950/70 px-3 py-2 rounded-xl text-xs gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-200 truncate">
-                          {item.name} × {item.qty}
-                        </p>
-                        <p className="text-[10px] text-slate-500">
-                          المستلم: {item.recipient}
-                        </p>
+                  <div className="flex items-center gap-3">
+                    <div className="text-left font-mono text-xs">
+                      <div className="font-bold text-white">
+                        {Number(o.total_amount).toFixed(2)} د.م
                       </div>
-                      <span className="text-[10px] text-amber-300 font-mono shrink-0">
-                        {item.date}
-                      </span>
+                      <div className="text-rose-400">
+                        الباقي: {Number(o.remaining_amount).toFixed(2)} د.م
+                      </div>
                     </div>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setPaymentOrder(o)}
+                      className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <CreditCard size={13} />
+                      <span>الدفعات</span>
+                    </button>
+                  </div>
                 </div>
-              )}
+              )
+            })
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {measurementsHistory.length === 0 ? (
+            <div className="bg-[#101714] rounded-2xl border border-emerald-950/70 p-8 text-center text-xs text-slate-400">
+              لا توجد مقاسات مسجلة لهذا الزبون بعد.
             </div>
-          </div>
+          ) : (
+            measurementsHistory.map((m, idx) => (
+              <div
+                key={m.id}
+                className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Ruler size={15} className="text-amber-400" />
+                    <span className="font-bold text-sm text-white">
+                      {getGarmentLabel(m.garment_type)}
+                    </span>
+                    {idx === 0 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        أحدث قياس
+                      </span>
+                    )}
+                    <span className="text-[11px] font-mono text-slate-400">
+                      {formatDateTimeClean(m.measured_at || m.created_at)}
+                    </span>
+                  </div>
 
-          {/* Orders History Table */}
-          <div className="bg-[#090D0B]/90 border border-amber-500/20 rounded-2xl overflow-hidden shadow-lg">
-            <div className="px-4 sm:px-5 py-4 border-b border-emerald-950/70">
-              <h3 className="text-sm font-bold text-white">سجل الفواتير والمعاملات</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs sm:text-sm">
-                <thead className="bg-[#101714]/80 text-slate-400 text-xs border-b border-emerald-950/70">
-                  <tr>
-                    <th className="px-4 py-3">رقم الفاتورة</th>
-                    <th className="px-4 py-3">التاريخ والساعة</th>
-                    <th className="px-4 py-3">المجموع</th>
-                    <th className="px-4 py-3">الباقي</th>
-                    <th className="px-4 py-3">الحالة</th>
-                    <th className="px-4 py-3 text-center">معاينة</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {orders.map((order) => {
-                    const st = statusConfig[order.status] || statusConfig.pending
-                    const ordNum = order.order_number
-                      ? `#${String(order.order_number).padStart(3, '0')}`
-                      : `#${order.id.slice(-5).toUpperCase()}`
+                  <button
+                    type="button"
+                    onClick={() => handleCopyMeasurementToNew(m)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy size={12} />
+                    <span>نسخ وتعديل لقياس جديد</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {Object.entries(m.measurements || {}).map(([k, v]) => {
+                    if (!v) return null
                     return (
-                      <tr key={order.id} className="hover:bg-[#101714]/40">
-                        <td className="px-4 py-3 font-mono font-bold text-amber-300">
-                          {ordNum}
-                        </td>
-                        <td className="px-4 py-3 text-slate-300 font-mono text-xs">
-                          {formatDateTimeClean(order.created_at)}
-                        </td>
-                        <td className="px-4 py-3 font-mono font-bold text-white">
-                          {Number(order.total_amount).toFixed(2)} د.م
-                        </td>
-                        <td className="px-4 py-3 font-mono font-bold text-rose-400">
-                          {Number(order.remaining_amount).toFixed(2)} د.م
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`text-[10px] font-semibold px-2.5 py-1 rounded-full border ${st.color}`}
-                          >
-                            {st.label}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedOrder(order)}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-amber-300 hover:text-cyan-200 bg-amber-500/10 border border-amber-500/25 px-2.5 py-1 rounded-lg"
-                          >
-                            <FileText size={13} />
-                            <span>التفاصيل</span>
-                          </button>
-                        </td>
-                      </tr>
+                      <div
+                        key={k}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#090D0B] border border-emerald-950/70 flex items-center justify-between text-xs"
+                      >
+                        <span className="text-slate-400">{ALL_MEASUREMENT_LABELS[k] || k}</span>
+                        <span className="font-mono font-bold text-white">{v}</span>
+                      </div>
                     )
                   })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
+                </div>
+
+                {m.notes && (
+                  <p className="text-xs text-slate-400">📝 {m.notes}</p>
+                )}
+              </div>
+            ))
+          )}
+        </div>
       )}
 
-      {/* Invoice Details Modal */}
-      {selectedOrder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-          dir="rtl"
-        >
-          <div className="bg-[#090D0B] border border-amber-500/30 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-emerald-950/70 pb-3">
-              <h4 className="font-bold text-white text-sm">
-                تفاصيل الفاتورة{' '}
-                <span className="text-amber-300 font-mono">
-                  #
-                  {selectedOrder.order_number
-                    ? String(selectedOrder.order_number).padStart(3, '0')
-                    : selectedOrder.id.slice(-5).toUpperCase()}
-                </span>
-              </h4>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X size={18} />
-              </button>
+      {isMeasModalOpen && (
+        <div className="relative">
+          <MeasurementModal
+            isOpen={isMeasModalOpen}
+            onClose={() => {
+              if (Object.values(measValues).some(Boolean)) {
+                handleSaveNewMeasurementVersion()
+              } else {
+                setIsMeasModalOpen(false)
+              }
+            }}
+            garmentType={measGarmentType}
+            onGarmentTypeChange={setMeasGarmentType}
+            measurements={measValues}
+            onMeasurementsChange={setMeasValues}
+            measurementNotes={measNotes}
+            onMeasurementNotesChange={setMeasNotes}
+          />
+          {savingMeas && (
+            <div className="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center">
+              <Loader2 className="animate-spin text-amber-400" size={28} />
             </div>
-
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {(selectedOrder.order_items || []).map((item) => (
-                <div
-                  key={item.id}
-                  className="flex justify-between items-center text-xs bg-[#101714]/70 px-3 py-2 rounded-xl border border-emerald-950/70"
-                >
-                  <span className="text-slate-200">
-                    {item.service_name} × {item.quantity}
-                  </span>
-                  <span className="font-mono font-bold text-amber-300">
-                    {(item.price * item.quantity).toFixed(2)} د.م
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="border-t border-emerald-950/70 pt-3 space-y-1 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-400">المجموع:</span>
-                <span className="font-mono font-bold text-white">
-                  {Number(selectedOrder.total_amount).toFixed(2)} د.م
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">المؤدى:</span>
-                <span className="font-mono text-emerald-300">
-                  {Number(selectedOrder.amount_paid).toFixed(2)} د.م
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">الباقي:</span>
-                <span className="font-mono font-bold text-rose-400">
-                  {Number(selectedOrder.remaining_amount).toFixed(2)} د.م
-                </span>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
+      )}
+
+      {paymentOrder && (
+        <OrderPaymentsModal
+          isOpen={!!paymentOrder}
+          onClose={() => setPaymentOrder(null)}
+          order={paymentOrder}
+          onPaymentAdded={fetchCustomerData}
+        />
       )}
     </div>
   )

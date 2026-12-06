@@ -1,30 +1,60 @@
 export type PlanType = 'monthly' | 'yearly' | 'lifetime'
 export type SubscriptionStatus = 'active' | 'expired' | 'trial' | 'pending_approval'
-export type OrderStatus = 'pending' | 'processing' | 'ready' | 'partial' | 'delivered'
+export type OrderStatus = 'pending' | 'processing' | 'ready' | 'delivered'
 export type ServiceType = 'traditional' | 'modern' | 'embroidery' | 'alterations' | 'home_decor'
-export type PaymentMethod = 'cash_direct' | 'cash_plus' | 'wafacash' | 'bank_transfer'
-export type PaymentStatus = 'pending' | 'approved' | 'rejected'
-export type WorkshopStage =
-  | 'received'
+export type GarmentType = 'djellaba_caftan' | 'jabador_qandoura' | 'takchita' | 'modern'
+export type WorkflowStage =
+  | 'new'
   | 'cutting'
+  | 'sewing'
   | 'embroidery'
-  | 'sfifa'
   | 'fitting'
-  | 'finishing'
+  | 'alterations'
   | 'ready'
   | 'delivered'
+export type FabricSource = 'client' | 'tailor'
 
 export interface TailoringMeasurements {
-  quarter_chest?: string
-  quarter_waist?: string
-  quarter_hips?: string
-  length?: string
-  shoulders?: string
-  sleeves?: string
-  armhole?: string
-  neck_hood?: string
-  slit_hem?: string
-  fabric_note?: string
+  [key: string]: string | undefined
+}
+
+export type PaymentMethod = 'cash_direct' | 'cash_plus' | 'wafacash' | 'bank_transfer'
+export type PaymentStatus = 'pending' | 'approved' | 'rejected'
+
+export interface CustomerRow {
+  id: string
+  shop_id: string
+  name: string
+  phone: string | null
+  city: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CustomerMeasurementRow {
+  id: string
+  shop_id: string
+  customer_id: string | null
+  customer_name: string | null
+  customer_phone: string | null
+  garment_type: GarmentType | string
+  label: string | null
+  measurements: Record<string, string>
+  notes: string | null
+  measured_at: string
+  created_at: string
+}
+
+export interface OrderPaymentRow {
+  id: string
+  shop_id: string
+  order_id: string
+  amount: number
+  payment_method: 'cash' | 'bank_transfer' | 'cash_plus' | 'wafacash'
+  note: string | null
+  paid_at: string
+  created_at: string
 }
 
 export interface Database {
@@ -60,6 +90,37 @@ export interface Database {
           show_phone?: boolean
         }
         Update: Partial<Database['public']['Tables']['shops']['Insert']>
+      }
+      customers: {
+        Row: CustomerRow
+        Insert: {
+          id?: string
+          shop_id: string
+          name: string
+          phone?: string | null
+          city?: string | null
+          notes?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: Partial<Database['public']['Tables']['customers']['Insert']>
+      }
+      customer_measurements: {
+        Row: CustomerMeasurementRow
+        Insert: {
+          id?: string
+          shop_id: string
+          customer_id?: string | null
+          customer_name?: string | null
+          customer_phone?: string | null
+          garment_type?: string
+          label?: string | null
+          measurements: Record<string, string>
+          notes?: string | null
+          measured_at?: string
+          created_at?: string
+        }
+        Update: Partial<Database['public']['Tables']['customer_measurements']['Insert']>
       }
       subscriptions: {
         Row: {
@@ -107,47 +168,6 @@ export interface Database {
         }
         Update: Partial<Database['public']['Tables']['payment_requests']['Insert']>
       }
-      customer_measurements: {
-        Row: {
-          id: string
-          shop_id: string
-          customer_name: string
-          customer_phone: string | null
-          profile_label: string
-          quarter_chest: string | null
-          quarter_waist: string | null
-          quarter_hips: string | null
-          length: string | null
-          shoulders: string | null
-          sleeves: string | null
-          armhole: string | null
-          neck_hood: string | null
-          slit_hem: string | null
-          fabric_note: string | null
-          updated_at: string
-          created_at: string
-        }
-        Insert: {
-          id?: string
-          shop_id: string
-          customer_name: string
-          customer_phone?: string | null
-          profile_label?: string
-          quarter_chest?: string | null
-          quarter_waist?: string | null
-          quarter_hips?: string | null
-          length?: string | null
-          shoulders?: string | null
-          sleeves?: string | null
-          armhole?: string | null
-          neck_hood?: string | null
-          slit_hem?: string | null
-          fabric_note?: string | null
-          updated_at?: string
-          created_at?: string
-        }
-        Update: Partial<Database['public']['Tables']['customer_measurements']['Insert']>
-      }
       services: {
         Row: {
           id: string
@@ -171,31 +191,58 @@ export interface Database {
         Row: {
           id: string
           shop_id: string
+          order_number?: number
+          customer_id?: string | null
           customer_name: string
           customer_phone: string | null
           total_amount: number
           amount_paid: number
           remaining_amount: number
           status: OrderStatus
-          created_at: string
-          fitting_date: string | null
+          workflow_stage?: WorkflowStage
+          garment_type?: GarmentType | string | null
+          fabric_source?: FabricSource | null
+          fabric_meters?: number | null
+          fabric_color?: string | null
+          model_photos?: string[] | null
+          model_notes?: string | null
+          fitting_date?: string | null
           delivery_date: string | null
+          fabric_cost?: number
+          sewing_cost?: number
+          embroidery_cost?: number
+          accessories_cost?: number
+          profit_margin?: number
           measurements?: TailoringMeasurements | null
           notes?: string | null
+          created_at: string
         }
         Insert: {
           id?: string
           shop_id: string
+          customer_id?: string | null
           customer_name: string
           customer_phone?: string | null
           total_amount?: number
           amount_paid?: number
           status?: OrderStatus
-          created_at?: string
+          workflow_stage?: WorkflowStage
+          garment_type?: string | null
+          fabric_source?: FabricSource | null
+          fabric_meters?: number | null
+          fabric_color?: string | null
+          model_photos?: string[] | null
+          model_notes?: string | null
           fitting_date?: string | null
           delivery_date?: string | null
+          fabric_cost?: number
+          sewing_cost?: number
+          embroidery_cost?: number
+          accessories_cost?: number
+          profit_margin?: number
           measurements?: TailoringMeasurements | null
           notes?: string | null
+          created_at?: string
         }
         Update: Partial<Database['public']['Tables']['orders']['Insert']>
       }
@@ -208,12 +255,9 @@ export interface Database {
           service_type?: string
           quantity: number
           price: number
-          fabric_source?: 'client' | 'shop'
-          workshop_stage?: WorkshopStage
+          workshop_stage?: string
           artisan_name?: string | null
           is_delivered?: boolean
-          delivered_at?: string | null
-          delivered_to?: string | null
         }
         Insert: {
           id?: string
@@ -223,14 +267,24 @@ export interface Database {
           service_type?: string
           quantity?: number
           price: number
-          fabric_source?: 'client' | 'shop'
-          workshop_stage?: WorkshopStage
+          workshop_stage?: string
           artisan_name?: string | null
           is_delivered?: boolean
-          delivered_at?: string | null
-          delivered_to?: string | null
         }
         Update: Partial<Database['public']['Tables']['order_items']['Insert']>
+      }
+      order_payments: {
+        Row: OrderPaymentRow
+        Insert: {
+          id?: string
+          shop_id: string
+          order_id: string
+          amount: number
+          payment_method?: 'cash' | 'bank_transfer' | 'cash_plus' | 'wafacash'
+          note?: string | null
+          paid_at?: string
+        }
+        Update: Partial<Database['public']['Tables']['order_payments']['Insert']>
       }
     }
   }

@@ -3,77 +3,143 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
-import { Users, Search, ChevronLeft, Clock, Calendar, Loader2, User } from 'lucide-react'
+import {
+  Users,
+  Search,
+  ChevronLeft,
+  Clock,
+  Calendar,
+  Loader2,
+  User,
+  Plus,
+  X,
+  MapPin,
+  Phone,
+  CheckCircle2,
+} from 'lucide-react'
+import { CustomerRow } from '@/lib/types/database'
 
 export default function CustomersPage() {
   const supabase = createClient()
-  const [customers, setCustomers] = useState<any[]>([])
+  const [shopId, setShopId] = useState<string | null>(null)
+  const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [walkInOrders, setWalkInOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [activeTab, setActiveTab] = useState<'named' | 'walkin'>('named')
   const [walkInDateFilter, setWalkInDateFilter] = useState('')
 
-  useEffect(() => {
-    const fetchCustomersData = async () => {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
-        if (!user) return
+  const [showAddModal, setShowAddModal] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newPhone, setNewPhone] = useState('')
+  const [newCity, setNewCity] = useState('')
+  const [newNotes, setNewNotes] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
 
-        const { data: shopData } = await supabase
-          .from('shops')
-          .select('id')
-          .eq('owner_id', user.id)
-          .single()
+  const fetchCustomersData = async () => {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) return
 
-        if (!shopData) return
+      const { data: shopData } = await supabase
+        .from('shops')
+        .select('id')
+        .eq('owner_id', user.id)
+        .single()
 
-        // 1. جلب الزبناء المسجلين فقط (استبعاد زبون عابر)
-        const { data: customersData, error } = await supabase
-          .from('customer_summary_view')
-          .select('customer_name, customer_phone')
-          .eq('shop_id', shopData.id)
-          .order('customer_name', { ascending: true })
+      if (!shopData) return
+      setShopId(shopData.id)
 
-        if (!error && customersData) {
-          const namedOnly = customersData.filter(
-            (c) =>
-              c.customer_name &&
-              c.customer_name.trim() !== '' &&
-              c.customer_name.trim() !== 'زبون عابر'
-          )
-          setCustomers(namedOnly)
-        }
+      const { data: customersData, error } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('shop_id', shopData.id)
+        .order('name', { ascending: true })
 
-        // 2. جلب هيستوريك زبون عابر مرتب بالتاريخ والساعة
-        const { data: walkIns } = await supabase
-          .from('orders')
-          .select('id, order_number, customer_name, total_amount, created_at')
-          .eq('shop_id', shopData.id)
-          .eq('customer_name', 'زبون عابر')
-          .order('created_at', { ascending: false })
-          .limit(100)
-
-        if (walkIns) {
-          setWalkInOrders(walkIns)
-        }
-      } catch (err) {
-        console.error('Error fetching customers:', err)
-      } finally {
-        setLoading(false)
+      if (!error && customersData) {
+        setCustomers(customersData as CustomerRow[])
       }
+
+      const { data: walkIns } = await supabase
+        .from('orders')
+        .select('id, order_number, customer_name, total_amount, created_at')
+        .eq('shop_id', shopData.id)
+        .eq('customer_name', 'زبون عابر')
+        .order('created_at', { ascending: false })
+        .limit(100)
+
+      if (walkIns) {
+        setWalkInOrders(walkIns)
+      }
+    } catch (err) {
+      console.error('Error fetching customers:', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    fetchCustomersData()
+  }, [])
+
+  const handleAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setFormError('')
+
+    if (!newName.trim()) {
+      setFormError('المرجو إدخال اسم الزبون.')
+      return
+    }
+    if (!shopId) {
+      setFormError('تعذر العثور على بيانات المحل.')
+      return
     }
 
-    fetchCustomersData()
-  }, [supabase])
+    setSaving(true)
+    try {
+      const { error } = await supabase.from('customers').insert({
+        shop_id: shopId,
+        name: newName.trim(),
+        phone: newPhone.trim() || null,
+        city: newCity.trim() || null,
+        notes: newNotes.trim() || null,
+      })
 
-  const filteredCustomers = customers.filter(
-    (c) =>
-      c.customer_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.customer_phone?.includes(searchQuery)
-  )
+      if (error) {
+        if (error.code === '23505') {
+          setFormError('رقم الهاتف هذا مسجل مسبقاً لزبون آخر في محلك.')
+        } else {
+          setFormError(`تعذر حفظ الزبون: ${error.message}`)
+        }
+        setSaving(false)
+        return
+      }
+
+      setNewName('')
+      setNewPhone('')
+      setNewCity('')
+      setNewNotes('')
+      setShowAddModal(false)
+      await fetchCustomersData()
+    } catch {
+      setFormError('حدث خطأ غير متوقع، حاول مرة أخرى.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const filteredCustomers = customers.filter((c) => {
+    const q = searchQuery.toLowerCase().trim()
+    if (!q) return true
+    return (
+      (c.name || '').toLowerCase().includes(q) ||
+      (c.phone && c.phone.includes(q)) ||
+      (c.city && c.city.toLowerCase().includes(q))
+    )
+  })
 
   const filteredWalkIns = walkInOrders.filter((o) => {
     if (!walkInDateFilter) return true
@@ -97,52 +163,60 @@ export default function CustomersPage() {
 
   return (
     <div className="p-3 sm:p-4 lg:p-6 space-y-4 w-full max-w-full min-w-0" dir="rtl">
-      {/* Header + Tabs */}
       <div className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
             <Users size={20} />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-white">الزبناء</h1>
+            <h1 className="text-base sm:text-lg font-bold text-white">الزبناء والمقاسات</h1>
             <p className="text-xs text-slate-400">
               {activeTab === 'named'
-                ? `${filteredCustomers.length} زبون مسجل — اضغط على الاسم لعرض كشف الحساب`
+                ? `${filteredCustomers.length} زبون مسجل — اضغط لعرض الملف، سجل المقاسات، والديون`
                 : `${filteredWalkIns.length} عملية لزبون عابر`}
             </p>
           </div>
         </div>
 
-        {/* التبديل بين الزبناء وسجل زبون عابر */}
-        <div className="flex items-center gap-2 bg-[#101714] p-1 rounded-xl border border-emerald-950/70">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('named')}
-            className={`flex-1 sm:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'named'
-                ? 'bg-amber-500 text-slate-950 shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
+            onClick={() => setShowAddModal(true)}
+            className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
           >
-            الزبناء ({customers.length})
+            <Plus size={15} />
+            <span>زبون جديد</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('walkin')}
-            className={`flex-1 sm:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'walkin'
-                ? 'bg-amber-500 text-slate-950 shadow-sm'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            سجل زبون عابر
-          </button>
+
+          <div className="flex items-center gap-1 bg-[#090D0B] p-1 rounded-xl border border-emerald-950/70">
+            <button
+              type="button"
+              onClick={() => setActiveTab('named')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'named'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              الزبناء ({customers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('walkin')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'walkin'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              زبون عابر
+            </button>
+          </div>
         </div>
       </div>
 
       {activeTab === 'named' ? (
         <>
-          {/* شريط البحث بالاسم فقط */}
           <div className="relative w-full">
             <Search
               className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400"
@@ -150,39 +224,50 @@ export default function CustomersPage() {
             />
             <input
               type="text"
-              placeholder="ابحث باسم الزبون..."
+              placeholder="ابحث بالاسم، رقم الواتساب، أو المدينة..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pr-10 pl-4 py-3 bg-[#101714] border border-emerald-950/70 rounded-2xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 transition-colors"
             />
           </div>
 
-          {/* قائمة الأسماء فقط */}
           {filteredCustomers.length === 0 ? (
             <div className="bg-[#101714] rounded-2xl border border-emerald-950/70 p-10 text-center text-slate-400 text-sm">
               لا يوجد أي زبون مسجل يطابق بحثك.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {filteredCustomers.map((customer, index) => {
-                const targetId = encodeURIComponent(
-                  customer.customer_phone || customer.customer_name || String(index)
-                )
-                const initial = (customer.customer_name || 'ز').trim().charAt(0)
-
+              {filteredCustomers.map((customer) => {
+                const initial = (customer.name || 'ز').trim().charAt(0)
                 return (
                   <Link
-                    key={`${customer.customer_name}-${customer.customer_phone || index}`}
-                    href={`/dashboard/customers/${targetId}`}
-                    className="group flex items-center justify-between gap-3 p-3.5 bg-[#101714] hover:bg-[#101714] border border-emerald-950/70 hover:border-amber-500/50 rounded-2xl transition-all"
+                    key={customer.id}
+                    href={`/dashboard/customers/${customer.id}`}
+                    className="group flex items-center justify-between gap-3 p-3.5 bg-[#101714] border border-emerald-950/70 hover:border-amber-500/50 rounded-2xl transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-full bg-slate-800 border border-emerald-900/60 text-amber-400 font-bold text-sm flex items-center justify-center shrink-0 group-hover:bg-amber-500/15 group-hover:border-amber-500/40 transition-colors">
                         {initial}
                       </div>
-                      <span className="font-bold text-white text-sm truncate">
-                        {customer.customer_name}
-                      </span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-white text-sm truncate">
+                          {customer.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                          {customer.phone && (
+                            <span dir="ltr" className="flex items-center gap-1 font-mono">
+                              <Phone size={10} className="text-emerald-400" />
+                              {customer.phone}
+                            </span>
+                          )}
+                          {customer.city && (
+                            <span className="flex items-center gap-0.5 text-amber-300/80">
+                              <MapPin size={10} />
+                              {customer.city}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
                     <ChevronLeft
@@ -197,7 +282,6 @@ export default function CustomersPage() {
         </>
       ) : (
         <>
-          {/* فلتر التاريخ لزبون عابر */}
           <div className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-slate-300 font-bold">
               <Calendar size={15} className="text-amber-400" />
@@ -208,7 +292,7 @@ export default function CustomersPage() {
                 type="date"
                 value={walkInDateFilter}
                 onChange={(e) => setWalkInDateFilter(e.target.value)}
-                className="px-3 py-1.5 bg-[#101714] border border-emerald-900/60 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                className="px-3 py-1.5 bg-[#090D0B] border border-emerald-900/60 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
               />
               {walkInDateFilter && (
                 <button
@@ -222,7 +306,6 @@ export default function CustomersPage() {
             </div>
           </div>
 
-          {/* قائمة هيستوريك زبون عابر بالتاريخ والساعة */}
           {filteredWalkIns.length === 0 ? (
             <div className="bg-[#101714] rounded-2xl border border-emerald-950/70 p-10 text-center text-slate-400 text-sm">
               لا توجد عمليات مسجلة لزبون عابر في هذا التاريخ.
@@ -241,7 +324,7 @@ export default function CustomersPage() {
                   <Link
                     key={order.id}
                     href={`/dashboard/customers/order-${order.id}`}
-                    className="group flex items-center justify-between gap-3 p-3.5 bg-[#101714] hover:bg-[#101714] border border-emerald-950/70 hover:border-amber-500/50 rounded-2xl transition-all"
+                    className="group flex items-center justify-between gap-3 p-3.5 bg-[#101714] border border-emerald-950/70 hover:border-amber-500/50 rounded-2xl transition-all"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
@@ -273,6 +356,93 @@ export default function CustomersPage() {
             </div>
           )}
         </>
+      )}
+
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+          dir="rtl"
+        >
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#090D0B] border border-amber-500/35 shadow-2xl p-5 text-slate-100 space-y-4">
+            <div className="flex items-center justify-between border-b border-emerald-950/70 pb-3">
+              <h3 className="text-base font-black text-white">إضافة زبون جديد</h3>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleAddCustomer} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  الاسم الكامل *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="مثال: فاطمة الزهراء بناني"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#101714] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  رقم الهاتف (واتساب)
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  placeholder="06XXXXXXXX"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#101714] border border-emerald-900/60 text-sm text-white font-mono text-right focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">المدينة</label>
+                <input
+                  type="text"
+                  placeholder="مثال: الدار البيضاء / فاس / مراكش"
+                  value={newCity}
+                  onChange={(e) => setNewCity(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#101714] border border-emerald-900/60 text-sm text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">ملاحظات</label>
+                <textarea
+                  rows={2}
+                  placeholder="تفضيلات الزبون، نوع السفيفة المفضل..."
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#101714] border border-emerald-900/60 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full py-3 rounded-xl font-black text-sm text-slate-950 bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                <span>حفظ الزبون</span>
+              </button>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   )
