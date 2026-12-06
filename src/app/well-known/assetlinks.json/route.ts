@@ -6,9 +6,9 @@ export async function GET() {
       relation: ['delegate_permission/common.handle_all_urls'],
       target: {
         namespace: 'android_app',
-        package_name: 'app.vercel.khayatpro1.twa',
+        package_name: 'app.vercel.khayatpro.twa',
         sha256_cert_fingerprints: [
-          'C1:DC:3F:FE:8F:51:BD:9E:11:F4:66:6C:57:F5:87:52:F6:28:A0:61:30:7C:FB:1A:49:01:43:30:12:4E:35:D6',
+          'E8:F3:61:65:02:6D:F5:A5:7F:C4:5D:31:74:7B:46:36:1F:DF:BB:E1:50:5C:EC:0E:C4:28:68:40:0B:EB:B9:4A',
         ],
       },
     },
