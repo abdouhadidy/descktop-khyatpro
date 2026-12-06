@@ -133,6 +133,18 @@ const ARABIC_TO_DB_TYPE: Record<string, string> = {
 
 const ARTICLE_IMAGES: Record<string, string> = {
   'بيل نسائي': '/photo_caisse/womens_shirt.png',
+  'طرز رباطي': '/photo_caisse/tarz_rbati.png',
+  'طرز فاسي': '/photo_caisse/tarz_fassi.png',
+  'زواق المعلم': '/photo_caisse/zouak_maalam.png',
+  'سفيفة وعقاد': '/photo_caisse/sfifa_aakad.png',
+  'تنبات بالعقيق': '/photo_caisse/tenbat_akik.png',
+  'راندة يدوية': '/photo_caisse/randa_manual.png',
+  'تقصير سروال': '/photo_caisse/shorten_pants.png',
+  'تقصير جلابة': '/photo_caisse/shorten_djellaba.png',
+  'تضييق أو توسيع': '/photo_caisse/alter_fit.png',
+  'تبديل سنسلة': '/photo_caisse/replace_zipper.png',
+  'تبديل بطانة': '/photo_caisse/replace_lining.png',
+  'رتق وإصلاح عام': '/photo_caisse/general_repair.png',
   'طلامط عاديين متر': '/photo_caisse/regular_fabric_meter.png',
   'طلامط سبيسيال متر': '/photo_caisse/special_fabric_meter.png',
   'غطاء مانطة': '/photo_caisse/coat_cover.png',

@@ -1,6 +1,5 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import Sidebar from '@/components/layout/Sidebar'
 import Header from '@/components/layout/Header'
 import WelcomeAudio from '@/components/layout/WelcomeAudio'
 import { ProProvider } from '@/components/providers/ProProvider'
@@ -10,7 +9,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode
 }) {
-  const supabase = await createClient()
+const supabase = await createClient()
 
   // 1. التحقق من المستخدم
   const {
@@ -18,7 +17,7 @@ export default async function DashboardLayout({
   } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  // 🛡️ تشيك صارم بالبريد الإلكتروني ديريكت للـ Superadmin
+  // تشيك صارم بالبريد الإلكتروني للـ Superadmin
   const isSuperAdmin = user.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL
 
   // 2. جلب بيانات المحل
@@ -71,17 +70,20 @@ export default async function DashboardLayout({
       daysLeft={daysLeft}
       shopName={shop.name}
     >
-      <div className="min-h-screen bg-[#090D0B] text-slate-100 overflow-x-hidden">
+      <div className="min-h-screen bg-[#020617] text-slate-100 overflow-x-hidden flex flex-col relative">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(217,119,6,0.09),_transparent_55%)]"
+        />
         <WelcomeAudio />
-        <Sidebar />
-        <div className="lg:mr-64 flex min-h-screen min-w-0 flex-col transition-all duration-300">
+        <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
           <Header
             shopName={shop.name}
             subscriptionStatus={subscriptionStatus}
             shopId={shop.id}
             initialPlanType={planType}
           />
-          <main className="min-w-0 flex-1 p-3 sm:p-4 lg:p-8">
+          <main className="min-w-0 flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 lg:py-8">
             {children}
           </main>
         </div>

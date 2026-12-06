@@ -3,7 +3,21 @@
 import { useState, useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Bell, Store, X, MessageSquare, Gem, Menu } from 'lucide-react'
+import {
+  Bell,
+  Store,
+  X,
+  MessageSquare,
+  Gem,
+  Scissors,
+  LayoutGrid,
+  LogOut,
+  ShieldCheck,
+  Monitor,
+  ShoppingBag,
+  Users,
+  Package,
+} from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { usePro } from '@/components/providers/ProProvider'
 
@@ -16,18 +30,25 @@ interface HeaderProps {
 
 const pageTitles: Record<string, string> = {
   '/dashboard': 'الرئيسية',
-  '/dashboard/caisse': 'الكاشيغ',
+  '/dashboard/caisse': 'نقطة البيع',
   '/dashboard/orders': 'الطلبات',
-  '/dashboard/customers': 'الزبناء',
+  '/dashboard/customers': 'الزبناء والمقاسات',
   '/dashboard/services': 'الخدمات والأسعار',
   '/dashboard/stock': 'المخزون',
   '/dashboard/subscription': 'الاشتراك',
   '/dashboard/settings': 'الإعدادات',
-  '/dashboard/admin-control': 'لوحة السوبر أدمن 🛡️',
+  '/dashboard/admin-control': 'لوحة الإدارة',
 }
 
+const quickSwitchLinks = [
+  { href: '/dashboard/caisse', label: 'نقطة البيع', icon: Monitor },
+  { href: '/dashboard/orders', label: 'الطلبات', icon: ShoppingBag },
+  { href: '/dashboard/customers', label: 'الزبناء', icon: Users },
+  { href: '/dashboard/stock', label: 'المخزون', icon: Package },
+]
+
 const planNames: Record<string, string> = {
-  lifetime: 'مدى الحياة 👑',
+  lifetime: 'مدى الحياة',
   monthly: 'شهري Pro',
   yearly: 'سنوي Pro',
   pro: 'Pro',
@@ -42,7 +63,7 @@ const statusConfig: Record<string, { label: string; chip: string; dot: string }>
   },
   free: {
     label: 'باقة مجانية',
-    chip: 'bg-slate-800/90 text-slate-300 border-emerald-900/60',
+    chip: 'bg-slate-800/90 text-slate-300 border-slate-700',
     dot: 'bg-slate-400',
   },
   active: {
@@ -52,7 +73,7 @@ const statusConfig: Record<string, { label: string; chip: string; dot: string }>
   },
   expired: {
     label: 'باقة مجانية',
-    chip: 'bg-slate-800/90 text-slate-300 border-emerald-900/60',
+    chip: 'bg-slate-800/90 text-slate-300 border-slate-700',
     dot: 'bg-slate-400',
   },
   pending_approval: {
@@ -71,16 +92,17 @@ export default function Header({
   const pathname = usePathname()
   const router = useRouter()
   const supabase = createClient()
-  const { isPro, openUpgradeModal, setSidebarOpen } = usePro()
+  const { isPro, openUpgradeModal } = usePro()
 
-  const title = pageTitles[pathname] || 'KhayatPro'
+  const isHome = pathname === '/dashboard'
+  const title = pageTitles[pathname] || 'خياط برو'
   const [notifications, setNotifications] = useState<any[]>([])
   const [isOpen, setIsOpen] = useState(false)
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false)
 
   const [currentStatus, setCurrentStatus] = useState(subscriptionStatus)
   const [currentPlan, setCurrentPlan] = useState(initialPlanType)
 
-  // 🔄 Real-Time Listener لتحديث حالة الاشتراك والباقة فالحين
   useEffect(() => {
     if (!shopId) return
 
@@ -108,7 +130,6 @@ export default function Header({
     }
   }, [shopId, supabase, router])
 
-  // ✅ فحص حالة الاشتراك بلا حظر (ملي كتسالي الـ 7 أيام كيهبط لـ free فقط)
   useEffect(() => {
     const syncSubscriptionState = async () => {
       try {
@@ -117,6 +138,7 @@ export default function Header({
         } = await supabase.auth.getUser()
 
         if (user && user.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL) {
+          setIsSuperAdmin(true)
           setCurrentStatus('active')
           return
         }
@@ -154,7 +176,6 @@ export default function Header({
     syncSubscriptionState()
   }, [shopId, supabase])
 
-  // 🤖 توليد إشعارات موعد التسليم والسلعة المنسية تلقائياً بلا تكرار
   const syncAutoNotifications = async () => {
     if (!shopId) return
     try {
@@ -185,7 +206,6 @@ export default function Header({
           ? `#${String(order.order_number).padStart(3, '0')}`
           : `#${order.id.slice(-5).toUpperCase()}`
 
-        // 1) موعد التسليم اليوم
         if (order.delivery_date && String(order.delivery_date).startsWith(todayStr)) {
           const key = `${order.id}:delivery_today`
           if (!existingKeys.has(key)) {
@@ -193,7 +213,7 @@ export default function Header({
               shop_id: shopId,
               order_id: order.id,
               type: 'delivery_today',
-              title: `📅 موعد تسليم اليوم (${ordNum})`,
+              title: `موعد تسليم اليوم (${ordNum})`,
               message: `طلبية الزبون "${order.customer_name}" مبرمجة للتسليم اليوم.`,
               is_read: false,
             })
@@ -201,7 +221,6 @@ export default function Header({
           }
         }
 
-        // 2) سلعة منسية (جاهزة وفات عليها 7 أيام)
         if (order.status === 'ready' && order.created_at) {
           const created = new Date(order.created_at)
           if (created < sevenDaysAgo) {
@@ -211,8 +230,8 @@ export default function Header({
                 shop_id: shopId,
                 order_id: order.id,
                 type: 'forgotten_items',
-                title: `⏰ سلعة منسية فالمحل (${ordNum})`,
-                message: `طلبية الزبون "${order.customer_name}" جاهزة منذ أكثر من 7 أيام ولم تستلم بعد.`,
+                title: `طلبية جاهزة لم تُستلم (${ordNum})`,
+                message: `طلبية الزبون "${order.customer_name}" جاهزة منذ أكثر من 7 أيام ولم تُستلم بعد.`,
                 is_read: false,
               })
               existingKeys.add(key)
@@ -229,7 +248,6 @@ export default function Header({
     }
   }
 
-  // 🔔 جلب الإشعارات
   const fetchNotifications = async () => {
     if (!shopId) return
     try {
@@ -286,7 +304,7 @@ export default function Header({
 
     let cleanPhone = order.customer_phone?.replace(/\s+/g, '') || ''
     if (!cleanPhone) {
-      alert('رقم هاتف الزبون غير متوفر!')
+      alert('رقم هاتف الزبون غير متوفر.')
       return
     }
     if (cleanPhone.startsWith('0')) {
@@ -297,18 +315,24 @@ export default function Header({
     if (notif.type === 'forgotten_items') {
       const creditText =
         order.remaining_amount > 0
-          ? `\n💰 الباقي المستحق: ${Number(order.remaining_amount).toFixed(2)} د.م`
+          ? `\nالباقي المستحق: ${Number(order.remaining_amount).toFixed(2)} د.م`
           : ''
-      msg = `السلام عليكم ${order.customer_name} 🌸\n\nمعاك محل خياطة ${shopName}. نود تذكيركم بأن أمانتكم (الطلب رقم #${String(
+      msg = `السلام عليكم ${order.customer_name}\n\nمعكم محل خياطة ${shopName}. نود تذكيركم بأن طلبيتكم رقم #${String(
         order.order_number
-      ).padStart(3, '0')}) جاهزة للاستلام. ${creditText}\n\nنرجو منكم تفضلكم باستلامها في أقرب وقت لضيق المساحة بالمحل. شكراً لكم! ✨`
+      ).padStart(3, '0')} جاهزة للاستلام.${creditText}\n\nنرجو تفضلكم باستلامها في أقرب وقت. شكراً لكم.`
     } else {
-      msg = `السلام عليكم ${order.customer_name} 🌸\n\nمعاك محل خياطة ${shopName}. نذكركم بأن موعد استلام طلبيتك رقم (#${String(
+      msg = `السلام عليكم ${order.customer_name}\n\nمعكم محل خياطة ${shopName}. نذكركم بأن موعد استلام طلبيتكم رقم #${String(
         order.order_number
-      ).padStart(3, '0')}) هو اليوم إن شاء الله. الملابس ف الطور النهائي وغاتكون واجدة ف الموعد. مرحبا بك! ✨`
+      ).padStart(3, '0')} هو اليوم إن شاء الله. مرحباً بكم.`
     }
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank')
+  }
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut()
+    router.push('/login')
+    router.refresh()
   }
 
   const status = statusConfig[currentStatus] || statusConfig['free']
@@ -316,136 +340,195 @@ export default function Header({
 
   return (
     <header
-      className="sticky top-0 z-20 bg-[#090D0B]/90 backdrop-blur-md border-b border-amber-500/15 px-3 sm:px-4 lg:px-8 py-3 lg:py-4 flex items-center justify-between gap-3"
+      className="sticky top-0 z-30 bg-[#020617]/80 backdrop-blur-xl border-b border-white/10"
       dir="rtl"
     >
-      {/* زر القائمة فالهاتف + العنوان + اسم المحل */}
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(true)}
-          className="lg:hidden w-9 h-9 rounded-xl bg-[#101714] border border-emerald-950/70 flex items-center justify-center text-amber-300 hover:border-amber-500/40 shrink-0"
-          aria-label="فتح القائمة"
-        >
-          <Menu size={19} />
-        </button>
-
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base lg:text-lg font-extrabold text-white leading-tight truncate">
-            {title}
-          </h2>
-          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-            <Store size={12} className="text-amber-400 shrink-0" />
-            <span className="text-xs text-slate-400 truncate">{shopName}</span>
-            {displayPlanName && (
-              <span className="shrink-0 text-[10px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded-md">
-                {displayPlanName}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 sm:gap-3 relative shrink-0">
-        {!isPro && (
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <Link
-            href="/dashboard/subscription"
-            className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-400/20 to-yellow-500/20 text-amber-300 border border-amber-400/40 hover:from-amber-400/30 hover:to-yellow-500/30 transition-all shrink-0"
+            href="/dashboard"
+            className="flex items-center gap-2.5 shrink-0 group"
           >
-            <Gem size={12} className="text-amber-400" />
-            <span className="hidden sm:inline">ترقية Pro</span>
-            <span className="sm:hidden">Pro</span>
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/20 to-emerald-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
+              <Scissors size={18} />
+            </div>
+            <div className="hidden sm:block">
+              <span className="text-sm font-black tracking-tight text-white block leading-none">
+                خياط برو
+              </span>
+              <span className="text-[11px] text-slate-400 flex items-center gap-1 mt-1 truncate max-w-[140px]">
+                <Store size={10} className="text-amber-400 shrink-0" />
+                {shopName}
+              </span>
+            </div>
           </Link>
+
+          {!isHome && (
+            <>
+              <span className="h-5 w-px bg-white/10 hidden sm:block" />
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 transition-colors shrink-0"
+                title="العودة إلى واجهة الأيقونات"
+              >
+                <LayoutGrid size={14} className="text-amber-400" />
+                <span className="hidden md:inline">التطبيقات</span>
+              </Link>
+              <h1 className="text-sm sm:text-base font-extrabold text-white truncate">
+                {title}
+              </h1>
+            </>
+          )}
+        </div>
+
+        {!isHome && (
+          <nav className="hidden xl:flex items-center gap-1 bg-white/[0.03] border border-white/10 rounded-2xl p-1">
+            {quickSwitchLinks.map((item) => {
+              const Icon = item.icon
+              const active = pathname === item.href
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{item.label}</span>
+                </Link>
+              )
+            })}
+          </nav>
         )}
 
-        <span
-          className={`inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-2.5 py-1 rounded-full border ${status.chip}`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
-          {status.label}
-        </span>
-
-        <button
-          onClick={() => setIsOpen(!isOpen)}
-          className="w-9 h-9 rounded-xl bg-[#101714] border border-emerald-950/70 flex items-center justify-center text-slate-400 hover:border-amber-500/40 hover:text-amber-300 transition-colors relative"
-        >
-          <Bell size={18} strokeWidth={1.8} />
-          {notifications.length > 0 && (
-            <span className="absolute top-1 left-1 w-2.5 h-2.5 bg-rose-500 rounded-full ring-2 ring-[#090D0B] animate-pulse" />
+        <div className="flex items-center gap-2 relative shrink-0">
+          {!isPro && (
+            <Link
+              href="/dashboard/subscription"
+              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-all"
+            >
+              <Gem size={12} className="text-amber-400" />
+              <span className="hidden sm:inline">ترقية Pro</span>
+            </Link>
           )}
-        </button>
 
-        {isOpen && (
-          <div className="absolute left-0 top-11 w-[min(20rem,calc(100vw-1.5rem))] bg-[#090D0B] rounded-2xl border border-amber-500/25 shadow-2xl py-2 z-50">
-            <div className="px-4 py-2 border-b border-emerald-950/70 flex items-center justify-between">
-              <span className="font-bold text-xs text-white">
-                التنبيهات الحالية ({notifications.length})
-              </span>
-              <button
-                onClick={() => setIsOpen(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X size={14} />
-              </button>
-            </div>
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border ${status.chip}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
+            {displayPlanName || status.label}
+          </span>
 
-            <div className="max-h-64 overflow-y-auto divide-y divide-slate-800/70">
-              {notifications.length === 0 ? (
-                <div className="text-center py-8 text-xs text-slate-400">
-                  لا توجد تنبيهات حالياً ✨
-                </div>
-              ) : (
-                notifications.map((n) => (
-                  <div key={n.id} className="p-3 space-y-2">
-                    <div>
-                      <div className="flex justify-between items-start gap-2">
-                        <span
-                          className={`font-bold text-xs ${
+          {isSuperAdmin && (
+            <Link
+              href="/dashboard/admin-control"
+              className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-300 hover:border-amber-500/40 transition-colors"
+              title="لوحة الإدارة"
+            >
+              <ShieldCheck size={17} />
+            </Link>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsOpen(!isOpen)}
+            className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 hover:border-amber-500/40 hover:text-amber-300 transition-colors relative"
+            aria-label="الإشعارات"
+          >
+            <Bell size={17} strokeWidth={1.8} />
+            {notifications.length > 0 && (
+              <span className="absolute top-1.5 left-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-[#020617] animate-pulse" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 hover:text-rose-400 hover:border-rose-500/35 transition-colors"
+            title="تسجيل الخروج"
+            aria-label="تسجيل الخروج"
+          >
+            <LogOut size={16} />
+          </button>
+
+          {isOpen && (
+            <div className="absolute left-0 top-11 w-[min(20rem,calc(100vw-1.5rem))] bg-[#0b1120] rounded-2xl border border-white/15 shadow-2xl py-2 z-50">
+              <div className="px-4 py-2 border-b border-white/10 flex items-center justify-between">
+                <span className="font-bold text-xs text-white">
+                  التنبيهات الحالية ({notifications.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto divide-y divide-white/10">
+                {notifications.length === 0 ? (
+                  <div className="text-center py-8 text-xs text-slate-400">
+                    لا توجد تنبيهات حالياً
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <div key={n.id} className="p-3 space-y-2">
+                      <div>
+                        <div className="flex justify-between items-start gap-2">
+                          <span
+                            className={`font-bold text-xs ${
+                              n.type === 'delivery_today'
+                                ? 'text-amber-300'
+                                : n.type === 'system_alert'
+                                ? 'text-emerald-300'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {n.title}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => markAsRead(n.id)}
+                            className="text-[10px] text-slate-400 hover:text-amber-300 underline shrink-0"
+                          >
+                            إخفاء
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                          {n.message}
+                        </p>
+                      </div>
+
+                      {n.orders && (
+                        <button
+                          type="button"
+                          onClick={() => sendWhatsAppReminder(n)}
+                          className={`w-full flex items-center justify-center gap-1.5 text-white text-[10px] font-bold py-1.5 rounded-lg ${
                             n.type === 'delivery_today'
-                              ? 'text-amber-300'
-                              : n.type === 'system_alert'
-                              ? 'text-emerald-300'
-                              : 'text-rose-400'
+                              ? 'bg-amber-600 hover:bg-amber-500'
+                              : 'bg-emerald-600 hover:bg-emerald-500'
                           }`}
                         >
-                          {n.title}
-                        </span>
-                        <button
-                          onClick={() => markAsRead(n.id)}
-                          className="text-[10px] text-slate-400 hover:text-amber-300 underline shrink-0"
-                        >
-                          إخفاء
+                          <MessageSquare size={12} />
+                          <span>
+                            {n.type === 'delivery_today'
+                              ? 'تذكير بموعد اليوم'
+                              : 'تذكير عبر واتساب'}
+                          </span>
+                          {!isPro && <Gem size={11} className="text-amber-300" />}
                         </button>
-                      </div>
-                      <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                        {n.message}
-                      </p>
+                      )}
                     </div>
-
-                    {n.orders && (
-                      <button
-                        onClick={() => sendWhatsAppReminder(n)}
-                        className={`w-full flex items-center justify-center gap-1.5 text-white text-[10px] font-bold py-1.5 rounded-lg ${
-                          n.type === 'delivery_today'
-                            ? 'bg-amber-600 hover:bg-amber-500'
-                            : 'bg-emerald-600 hover:bg-emerald-500'
-                        }`}
-                      >
-                        <MessageSquare size={12} />
-                        <span>
-                          {n.type === 'delivery_today'
-                            ? 'تذكير بموعد اليوم 📅'
-                            : 'تذكير سريع بالواتساب 💬'}
-                        </span>
-                        {!isPro && <Gem size={11} className="text-amber-300" />}
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
+                  ))
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </header>
   )
