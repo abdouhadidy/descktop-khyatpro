@@ -1,16 +1,16 @@
 {
   "id": "/",
-  "name": "TasbinOS - نظام إدارة المصابن المغربية",
-  "short_name": "TasbinOS",
-  "description": "نظام متكامل لتدبير المصابن والضغط المغربية: الكاشيير، الفواتير بالباركود، تتبع الطلبات، والزبناء.",
-  "start_url": "/dashboard",
+  "name": "خياط برو - تدبير محلات الخياطة المغربية",
+  "short_name": "خياط برو",
+  "description": "نظام متكامل لتدبير محلات الخياطة المغربية: الكاشير، سجل المقاسات، تتبع مراحل التفصيل، الفواتير، والزبناء.",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "dir": "rtl",
   "lang": "ar",
-  "background_color": "#0B1120",
-  "theme_color": "#0891b2",
+  "theme_color": "#d97706",
+  "background_color": "#020617",
   "categories": ["business", "productivity"],
   "icons": [
     {
@@ -20,16 +20,16 @@
       "purpose": "any"
     },
     {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
+      "src": "/icon-512.png",
+      "sizes": "512x512",
       "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "maskable"
     }
   ]
 }
