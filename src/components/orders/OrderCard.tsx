@@ -294,6 +294,7 @@ export default function OrderCard({
       }`}
       dir="rtl"
     >
+      {/* Top Row: Customer, Order Number, Stage, Deadline Alert */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -347,6 +348,7 @@ export default function OrderCard({
           </div>
         </div>
 
+        {/* Right: Pricing & Payment Status */}
         <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
           <div className="text-left">
             <div className="text-base font-black text-white font-mono">
@@ -367,6 +369,7 @@ export default function OrderCard({
         </div>
       </div>
 
+      {/* 8-Stage Quick Stepper */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {WORKFLOW_STAGES.map((stage) => {
           const isActive = currentStage.key === stage.key
@@ -388,6 +391,7 @@ export default function OrderCard({
         })}
       </div>
 
+      {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-950/60">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -435,8 +439,10 @@ export default function OrderCard({
         </div>
       </div>
 
+      {/* Expanded Details */}
       {expanded && (
         <div className="pt-3 border-t border-emerald-950/70 space-y-4 text-xs">
+          {/* WhatsApp Templates */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -478,6 +484,7 @@ export default function OrderCard({
             )}
           </div>
 
+          {/* Fabric & Model Info */}
           {(order.fabric_source || order.fabric_meters || order.fabric_color || order.model_notes) && (
             <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-1.5">
               <div className="font-bold text-amber-400 flex items-center gap-1.5">
@@ -508,6 +515,7 @@ export default function OrderCard({
             </div>
           )}
 
+          {/* Reference Model Photos */}
           {modelPhotos.length > 0 && (
             <div className="space-y-2">
               <div className="font-bold text-slate-300 flex items-center gap-1.5">
@@ -529,6 +537,7 @@ export default function OrderCard({
             </div>
           )}
 
+          {/* Measurements */}
           {order.measurements && Object.values(order.measurements).some(Boolean) && (
             <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-2">
               <div className="font-bold text-amber-400 flex items-center gap-1.5">
@@ -554,6 +563,7 @@ export default function OrderCard({
             </div>
           )}
 
+          {/* Order Items & Artisan Assignment */}
           <div className="space-y-2">
             <div className="font-bold text-slate-300">القطع والخدمات</div>
             <div className="space-y-2">
@@ -603,11 +613,50 @@ export default function OrderCard({
         </div>
       )}
 
+      {/* Modals */}
       <PartialDeliveryModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        order={order as any}
-        onSuccess={() => {
+        orderItems={order.order_items || []}
+        onConfirm={async (selectedItemIds, deliveredTo) => {
+          setLoading(true)
+          const nowIso = new Date().toISOString()
+          if (selectedItemIds.length > 0) {
+            await supabase
+              .from('order_items')
+              .update({
+                is_delivered: true,
+                delivered_at: nowIso,
+                delivered_to: deliveredTo,
+              })
+              .in('id', selectedItemIds)
+          }
+
+          const allItems = order.order_items || []
+          const alreadyDelivered = allItems.filter((i) => i.is_delivered).map((i) => i.id)
+          const totalDeliveredCount = new Set([...alreadyDelivered, ...selectedItemIds]).size
+          const allDone = totalDeliveredCount >= allItems.length
+
+          if (allDone) {
+            await supabase
+              .from('orders')
+              .update({
+                status: 'delivered',
+                workflow_stage: 'delivered',
+                delivered_to: deliveredTo,
+              })
+              .eq('id', order.id)
+          } else {
+            await supabase
+              .from('orders')
+              .update({
+                delivered_to: deliveredTo,
+              })
+              .eq('id', order.id)
+          }
+
+          setLoading(false)
+          setIsModalOpen(false)
           onUpdate()
           router.refresh()
         }}
@@ -623,6 +672,7 @@ export default function OrderCard({
         }}
       />
 
+      {/* Photo Lightbox */}
       {previewPhoto && (
         <div
           className="fixed inset-0 z-[110] bg-black/85 flex items-center justify-center p-4"
