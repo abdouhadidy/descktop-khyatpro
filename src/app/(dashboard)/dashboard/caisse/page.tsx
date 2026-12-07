@@ -912,7 +912,7 @@ export default function CaissePage() {
         </div>
 
         {/* Search Field + Barcode Order Lookup */}
-        <div className="flex flex-1 items-center gap-2 max-w-xl min-w-[160px]">
+        <div className="flex w-full sm:w-auto sm:flex-1 flex-wrap sm:flex-nowrap items-center gap-2 max-w-xl min-w-0">
           <div className="flex-1 relative">
             <Search className={`absolute right-3 top-2.5 w-3.5 h-3.5 ${theme.textMuted}`} />
             <input
@@ -1006,7 +1006,7 @@ export default function CaissePage() {
           ) : filteredServices.length === 0 ? (
             <div className={`p-8 text-center text-xs ${theme.textMuted}`}>لا توجد نتائج مطابقة</div>
           ) : (
-            <div className="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-7 lg:grid-cols-8 xl:grid-cols-9 gap-1 sm:gap-1.5 pb-24">
+            <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-7 lg:grid-cols-8 xl:grid-cols-9 gap-2 sm:gap-1.5 pb-24">
               {filteredServices.map((service) => {
                 const imageUrl = getArticleImage(service.name)
 
@@ -1030,7 +1030,7 @@ export default function CaissePage() {
                     </div>
 
                     <div className="w-full bg-[#101714]/95 border-t border-blue-500/30 py-0.5 px-1 text-center flex flex-col items-center justify-center">
-                      <span className="text-[9px] sm:text-[10px] font-bold text-white leading-tight w-full truncate">
+                      <span className="text-[11px] sm:text-[10px] font-bold text-white leading-snug sm:leading-tight w-full break-words sm:truncate">
                         {service.name}
                       </span>
                       <span className="text-[8px] sm:text-[9px] font-bold text-amber-400/90 leading-none mt-0.5">

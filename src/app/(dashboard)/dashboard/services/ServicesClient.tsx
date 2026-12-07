@@ -93,11 +93,11 @@ const DEFAULT_ARTICLES = [
 
 const CATEGORIES = [
   { id: 'all', label: 'الكل' },
-  { id: 'خياطة تقليدية', label: 'التصبين' },
-  { id: 'خياطة عصرية', label: 'المصلوح' },
+  { id: 'خياطة تقليدية', label: 'خياطة تقليدية' },
+  { id: 'خياطة عصرية', label: 'خياطة عصرية' },
   { id: 'طرز وعقاد', label: 'طرز وعقاد' },
-  { id: 'تعديلات وإصلاح', label: 'الصباغة' },
-  { id: 'ستائر ومفروشات', label: 'الأفرشة' },
+  { id: 'تعديلات وإصلاح', label: 'تعديلات وإصلاح' },
+  { id: 'ستائر ومفروشات', label: 'ستائر ومفروشات' },
 ]
 
 const ARABIC_TO_DB_TYPE: Record<string, string> = {
@@ -484,7 +484,7 @@ export default function ServicesClient({ services: initialServices, shopId }: Se
           <div className="space-y-1.5 min-w-0">
             <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-[11px] font-semibold text-cyan-200 backdrop-blur-sm">
               <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>إدارة الخدمات والتسعيرة • TASBIN OS</span>
+              <span>إدارة الخدمات والتسعيرة • KhayatPro</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1">

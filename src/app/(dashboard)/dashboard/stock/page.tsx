@@ -256,7 +256,7 @@ export default function StockPage() {
                   </label>
                   <input
                     type="text"
-                    placeholder="مثال: تيد غسيل ممتاز، جافيل، معطر..."
+                    placeholder="مثال: ثوب مليفة، سفيفة ذهبية، عقاد..."
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     className="w-full bg-[#101714]/90 border border-emerald-900/60 text-white placeholder-slate-500 rounded-xl px-3 py-2 text-xs focus:border-amber-400 focus:outline-none"
@@ -387,7 +387,7 @@ export default function StockPage() {
                     </label>
                     <input
                       type="text"
-                      placeholder="مثال: غسيل السجاد، تم الشراء..."
+                      placeholder="مثال: تفصيل جلابة، تم الشراء..."
                       value={transNote}
                       onChange={(e) => setTransNote(e.target.value)}
                       className="w-full bg-[#101714]/90 border border-emerald-900/60 text-white placeholder-slate-500 rounded-xl px-3 py-2 text-xs focus:border-amber-400 focus:outline-none"
