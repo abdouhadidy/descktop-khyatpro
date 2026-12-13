@@ -5,6 +5,11 @@ import { X, CreditCard, Plus, Loader2, CheckCircle2, Calendar } from 'lucide-rea
 import { createClient } from '@/lib/supabase/client'
 import { PAYMENT_METHODS, getPaymentStatusLabel } from '@/lib/tailoring'
 import { OrderPaymentRow } from '@/lib/types/database'
+import {
+  db,
+  addPaymentAndUpdateOrderOffline,
+  isBrowserOnline,
+} from '@/lib/db'
 
 interface OrderPaymentsModalProps {
   isOpen: boolean
@@ -38,16 +43,40 @@ export default function OrderPaymentsModal({
 
   const fetchPayments = async () => {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('order_payments')
-      .select('*')
-      .eq('order_id', order.id)
-      .order('paid_at', { ascending: false })
+    try {
+      if (isBrowserOnline()) {
+        const { data, error } = await supabase
+          .from('order_payments')
+          .select('*')
+          .eq('order_id', order.id)
+          .order('paid_at', { ascending: false })
 
-    if (!error && data) {
-      setPayments(data as OrderPaymentRow[])
+        if (!error && data) {
+          setPayments(data as OrderPaymentRow[])
+          setLoading(false)
+          return
+        }
+      }
+
+      const localPays = await db.payments
+        .where('order_id')
+        .equals(order.id)
+        .reverse()
+        .sortBy('created_at')
+
+      const mapped: OrderPaymentRow[] = localPays.map((p) => ({
+        id: p.id,
+        shop_id: p.shop_id,
+        order_id: p.order_id,
+        amount: p.amount,
+        payment_method: (p.method as any) || 'cash',
+        note: p.notes || null,
+        paid_at: p.created_at,
+      }))
+      setPayments(mapped)
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   useEffect(() => {
@@ -86,28 +115,41 @@ export default function OrderPaymentsModal({
     setSubmitting(true)
     try {
       let shopId = order.shop_id
-      if (!shopId) {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser()
-        if (user) {
-          const { data: s } = await supabase
-            .from('shops')
-            .select('id')
-            .eq('owner_id', user.id)
-            .single()
-          shopId = s?.id
-        }
+      if (!shopId && isBrowserOnline()) {
+        try {
+          const {
+            data: { user },
+          } = await supabase.auth.getUser()
+          if (user) {
+            const { data: s } = await supabase
+              .from('shops')
+              .select('id')
+              .eq('owner_id', user.id)
+              .single()
+            shopId = s?.id
+          }
+        } catch (_) {}
       }
 
-      if (!shopId) {
-        setErrorMsg('تعذر تحديد المحل. أعد تحميل الصفحة.')
-        setSubmitting(false)
+      const resolvedShopId = shopId || 'offline-shop'
+
+      if (!isBrowserOnline()) {
+        await addPaymentAndUpdateOrderOffline({
+          shop_id: resolvedShopId,
+          order_id: order.id,
+          amount: numAmount,
+          method,
+          notes: note.trim() || null,
+        })
+        setNote('')
+        await fetchPayments()
+        onPaymentAdded()
+        onClose()
         return
       }
 
       const { error } = await supabase.from('order_payments').insert({
-        shop_id: shopId,
+        shop_id: resolvedShopId,
         order_id: order.id,
         amount: numAmount,
         payment_method: method,
@@ -115,8 +157,17 @@ export default function OrderPaymentsModal({
       })
 
       if (error) {
-        setErrorMsg(`وقع خطأ أثناء تسجيل الدفعة: ${error.message}`)
-        setSubmitting(false)
+        await addPaymentAndUpdateOrderOffline({
+          shop_id: resolvedShopId,
+          order_id: order.id,
+          amount: numAmount,
+          method,
+          notes: note.trim() || null,
+        })
+        setNote('')
+        await fetchPayments()
+        onPaymentAdded()
+        onClose()
         return
       }
 

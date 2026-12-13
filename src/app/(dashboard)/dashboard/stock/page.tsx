@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { isBrowserOnline } from '@/lib/db'
 import {
   Package,
   Plus,
@@ -44,45 +45,62 @@ export default function StockPage() {
   useEffect(() => {
     const fetchShopAndData = async () => {
       setLoading(true)
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (user) {
-        const { data: shop } = await supabase
-          .from('shops')
-          .select('id')
-          .eq('owner_id', user.id)
-          .single()
 
-        if (shop) {
-          setShopId(shop.id)
-          if (isPro) {
-            await loadStockAndLogs(shop.id)
+      if (!isBrowserOnline()) {
+        setLoading(false)
+        return
+      }
+
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        if (user) {
+          const { data: shop } = await supabase
+            .from('shops')
+            .select('id')
+            .eq('owner_id', user.id)
+            .single()
+
+          if (shop) {
+            setShopId(shop.id)
+            if (isPro) {
+              await loadStockAndLogs(shop.id)
+            }
           }
         }
+      } catch (err) {
+        console.error('Error loading stock shop data:', err)
+      } finally {
+        setLoading(false)
       }
-      setLoading(false)
     }
-    fetchShopAndData()
+    void fetchShopAndData()
   }, [isPro])
 
   const loadStockAndLogs = async (currentShopId: string) => {
-    const { data: items } = await supabase
-      .from('stock_items')
-      .select('*')
-      .eq('shop_id', currentShopId)
-      .order('name', { ascending: true })
+    if (!isBrowserOnline()) return
 
-    if (items) setStockItems(items)
+    try {
+      const { data: items } = await supabase
+        .from('stock_items')
+        .select('*')
+        .eq('shop_id', currentShopId)
+        .order('name', { ascending: true })
 
-    const { data: logs } = await supabase
-      .from('stock_transactions')
-      .select('*, stock_items(name)')
-      .eq('shop_id', currentShopId)
-      .order('created_at', { ascending: false })
-      .limit(10)
+      if (items) setStockItems(items)
 
-    if (logs) setTransactions(logs)
+      const { data: logs } = await supabase
+        .from('stock_transactions')
+        .select('*, stock_items(name)')
+        .eq('shop_id', currentShopId)
+        .order('created_at', { ascending: false })
+        .limit(10)
+
+      if (logs) setTransactions(logs)
+    } catch (err) {
+      console.error('Error loading stock items and logs:', err)
+    }
   }
 
   const handleCreateItem = async (e: React.FormEvent) => {
@@ -91,36 +109,40 @@ export default function StockPage() {
       openUpgradeModal('إدارة المخزون والمواد')
       return
     }
-    if (!shopId || !newName.trim()) return
+    if (!shopId || !newName.trim() || !isBrowserOnline()) return
 
-    const { data, error } = await supabase
-      .from('stock_items')
-      .insert({
-        shop_id: shopId,
-        name: newName,
-        current_quantity: newQty,
-        unit: newUnit,
-        min_quantity: newMin,
-        is_archived: false,
-      })
-      .select()
-      .single()
-
-    if (!error && data) {
-      if (newQty > 0) {
-        await supabase.from('stock_transactions').insert({
+    try {
+      const { data, error } = await supabase
+        .from('stock_items')
+        .insert({
           shop_id: shopId,
-          stock_item_id: data.id,
-          type: 'in',
-          quantity: newQty,
-          note: 'كمية افتتاحية عند الإنشاء',
+          name: newName,
+          current_quantity: newQty,
+          unit: newUnit,
+          min_quantity: newMin,
+          is_archived: false,
         })
-      }
+        .select()
+        .single()
 
-      setNewName('')
-      setNewQty(0)
-      setNewMin(1)
-      await loadStockAndLogs(shopId)
+      if (!error && data) {
+        if (newQty > 0) {
+          await supabase.from('stock_transactions').insert({
+            shop_id: shopId,
+            stock_item_id: data.id,
+            type: 'in',
+            quantity: newQty,
+            note: 'كمية افتتاحية عند الإنشاء',
+          })
+        }
+
+        setNewName('')
+        setNewQty(0)
+        setNewMin(1)
+        await loadStockAndLogs(shopId)
+      }
+    } catch (err) {
+      console.error('Error creating stock item:', err)
     }
   }
 
@@ -130,7 +152,7 @@ export default function StockPage() {
       openUpgradeModal('إدارة المخزون والمواد')
       return
     }
-    if (!shopId || !selectedItemId || transQty <= 0) return
+    if (!shopId || !selectedItemId || transQty <= 0 || !isBrowserOnline()) return
 
     const item = stockItems.find((i) => i.id === selectedItemId)
     if (!item) return
@@ -142,35 +164,44 @@ export default function StockPage() {
       newCalculatedQty = Math.max(0, newCalculatedQty - Number(transQty))
     }
 
-    await supabase
-      .from('stock_items')
-      .update({ current_quantity: newCalculatedQty })
-      .eq('id', selectedItemId)
+    try {
+      await supabase
+        .from('stock_items')
+        .update({ current_quantity: newCalculatedQty })
+        .eq('id', selectedItemId)
 
-    await supabase.from('stock_transactions').insert({
-      shop_id: shopId,
-      stock_item_id: selectedItemId,
-      type: transType,
-      quantity: transQty,
-      note:
-        transNote ||
-        (transType === 'in' ? 'إدخال سلعة للستوك' : 'استهلاك داخلي للمحل خياطة'),
-    })
+      await supabase.from('stock_transactions').insert({
+        shop_id: shopId,
+        stock_item_id: selectedItemId,
+        type: transType,
+        quantity: transQty,
+        note:
+          transNote ||
+          (transType === 'in' ? 'إدخال سلعة للستوك' : 'استهلاك داخلي للمحل خياطة'),
+      })
 
-    setSelectedItemId(null)
-    setTransQty(1)
-    setTransNote('')
-    await loadStockAndLogs(shopId)
+      setSelectedItemId(null)
+      setTransQty(1)
+      setTransNote('')
+      await loadStockAndLogs(shopId)
+    } catch (err) {
+      console.error('Error submitting stock transaction:', err)
+    }
   }
 
   const handleToggleArchive = async (itemId: string, currentStatus: boolean) => {
-    if (!shopId) return
-    await supabase
-      .from('stock_items')
-      .update({ is_archived: !currentStatus })
-      .eq('id', itemId)
+    if (!shopId || !isBrowserOnline()) return
 
-    await loadStockAndLogs(shopId)
+    try {
+      await supabase
+        .from('stock_items')
+        .update({ is_archived: !currentStatus })
+        .eq('id', itemId)
+
+      await loadStockAndLogs(shopId)
+    } catch (err) {
+      console.error('Error toggling archive state:', err)
+    }
   }
 
   if (loading) {
@@ -208,6 +239,7 @@ export default function StockPage() {
 
         {isPro && (
           <button
+            type="button"
             onClick={() => setShowArchived(!showArchived)}
             className="flex items-center gap-1.5 bg-slate-800/80 hover:bg-slate-800 border border-emerald-900/60 text-amber-300 text-xs font-bold px-4 py-2 rounded-xl transition-all self-start md:self-auto"
           >
@@ -478,6 +510,7 @@ export default function StockPage() {
 
                             <td className="px-6 py-4 text-center">
                               <button
+                                type="button"
                                 onClick={() =>
                                   handleToggleArchive(item.id, item.is_archived)
                                 }

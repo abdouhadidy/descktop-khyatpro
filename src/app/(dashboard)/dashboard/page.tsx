@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { db, isBrowserOnline } from '@/lib/db'
 import {
   XAxis,
   YAxis,
@@ -118,37 +119,77 @@ export default function DashboardPage() {
   const [showAnalytics, setShowAnalytics] = useState(false)
   const [timeView, setTimeView] = useState<'week' | 'month'>('week')
 
+  const loadOfflineOrders = async () => {
+    try {
+      const localOrders = await db.orders.toArray()
+      const sortedOrders = [...localOrders].sort((a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      )
+      setOrders(
+        sortedOrders.map((o) => ({
+          id: o.id,
+          total_amount: Number(o.total_amount) || 0,
+          amount_paid: Number(o.paid_amount) || 0,
+          remaining_amount: Number(o.remaining_amount) || 0,
+          status: o.status || 'pending',
+          delivery_date: o.delivery_date || null,
+          created_at: o.created_at,
+        }))
+      )
+    } catch (_) {}
+  }
+
   useEffect(() => {
     async function loadDashboardData() {
       setLoading(true)
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+
+      if (!isBrowserOnline()) {
+        await loadOfflineOrders()
         setLoading(false)
         return
       }
 
-      const { data: shop } = await supabase
-        .from('shops')
-        .select('id, name')
-        .eq('owner_id', user.id)
-        .single()
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
 
-      if (shop) {
-        setShopName(shop.name || 'محلي')
-        const { data: ordersData } = await supabase
-          .from('orders')
-          .select('id, total_amount, amount_paid, remaining_amount, status, delivery_date, created_at')
-          .eq('shop_id', shop.id)
-          .order('created_at', { ascending: false })
+        if (!user) {
+          await loadOfflineOrders()
+          setLoading(false)
+          return
+        }
 
-        if (ordersData) setOrders(ordersData)
+        const { data: shop } = await supabase
+          .from('shops')
+          .select('id, name')
+          .eq('owner_id', user.id)
+          .single()
+
+        if (shop) {
+          setShopName(shop.name || 'محلي')
+          const { data: ordersData } = await supabase
+            .from('orders')
+            .select('id, total_amount, amount_paid, remaining_amount, status, delivery_date, created_at')
+            .eq('shop_id', shop.id)
+            .order('created_at', { ascending: false })
+
+          if (ordersData) {
+            setOrders(ordersData)
+          } else {
+            await loadOfflineOrders()
+          }
+        } else {
+          await loadOfflineOrders()
+        }
+      } catch (_) {
+        await loadOfflineOrders()
+      } finally {
+        setLoading(false)
       }
-      setLoading(false)
     }
 
-    loadDashboardData()
+    void loadDashboardData()
   }, [supabase])
 
   const todayStr = new Date().toISOString().split('T')[0]

@@ -76,7 +76,6 @@ export default function PartialDeliveryModal({
       />
 
       <div className="relative z-10 bg-[#101714] rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col border border-emerald-950/70 shadow-2xl overflow-hidden text-slate-100">
-        {/* Header */}
         <div className="px-5 py-4 border-b border-emerald-950/70 flex items-center justify-between bg-[#101714] shrink-0">
           <div>
             <h3 className="font-bold text-white text-base">
@@ -96,7 +95,6 @@ export default function PartialDeliveryModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
-          {/* قطع الملابس المتاحة */}
           <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
             {availableItems.map((item) => {
               const isChecked = selectedIds.includes(item.id)
@@ -134,7 +132,6 @@ export default function PartialDeliveryModal({
 
           <hr className="border-emerald-950/70" />
 
-          {/* التتبع (من المستلم) */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-slate-300 block">
               👤 من تسلّم هذه القطع؟
@@ -162,7 +159,6 @@ export default function PartialDeliveryModal({
             )}
           </div>
 
-          {/* Actions */}
           <div className="flex gap-2 pt-2">
             <button
               type="submit"

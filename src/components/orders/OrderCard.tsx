@@ -23,6 +23,11 @@ import PartialDeliveryModal from '@/components/orders/PartialDeliveryModal'
 import OrderPaymentsModal from '@/components/orders/OrderPaymentsModal'
 import { usePro } from '@/components/providers/ProProvider'
 import {
+  db,
+  enqueueSync,
+  isBrowserOnline,
+} from '@/lib/db'
+import {
   WORKFLOW_STAGES,
   ALL_MEASUREMENT_LABELS,
   getGarmentLabel,
@@ -187,23 +192,50 @@ export default function OrderCard({
   const handleOrderWorkflowStageChange = async (newStage: WorkflowStage) => {
     const meta = getStageMeta(newStage)
     setLoading(true)
-    const { error } = await supabase
-      .from('orders')
-      .update({
+    try {
+      await db.orders.update(order.id, {
         workflow_stage: newStage,
         status: meta.legacyStatus,
+        updated_at: new Date().toISOString(),
+        _dirty: 1,
       })
-      .eq('id', order.id)
-    setLoading(false)
-    if (!error) {
-      onUpdate()
-      router.refresh()
-    } else {
-      alert(`تعذر تحديث المرحلة: ${error.message}`)
+
+      if (!isBrowserOnline()) {
+        await enqueueSync('orders', 'update', order.id, {
+          id: order.id,
+          workflow_stage: newStage,
+          status: meta.legacyStatus,
+        })
+        onUpdate()
+        return
+      }
+
+      const { error } = await supabase
+        .from('orders')
+        .update({
+          workflow_stage: newStage,
+          status: meta.legacyStatus,
+        })
+        .eq('id', order.id)
+
+      if (!error) {
+        onUpdate()
+        router.refresh()
+      } else {
+        await enqueueSync('orders', 'update', order.id, {
+          id: order.id,
+          workflow_stage: newStage,
+          status: meta.legacyStatus,
+        })
+        onUpdate()
+      }
+    } finally {
+      setLoading(false)
     }
   }
 
   const handleItemStageChange = async (itemId: string, newStage: string) => {
+    if (!isBrowserOnline()) return
     const { error } = await supabase
       .from('order_items')
       .update({ workshop_stage: newStage })
@@ -215,6 +247,7 @@ export default function OrderCard({
   }
 
   const handleArtisanSave = async (itemId: string, artisanName: string) => {
+    if (!isBrowserOnline()) return
     const { error } = await supabase
       .from('order_items')
       .update({ artisan_name: artisanName.trim() || null })
@@ -231,14 +264,24 @@ export default function OrderCard({
     if (!confirmDelete) return
 
     setLoading(true)
-    const { error } = await supabase.from('orders').delete().eq('id', order.id)
-    setLoading(false)
+    try {
+      await db.orders.delete(order.id)
+      if (!isBrowserOnline()) {
+        await enqueueSync('orders', 'delete', order.id, { id: order.id })
+        onUpdate()
+        return
+      }
 
-    if (error) {
-      alert(`❌ حدث خطأ أثناء الحذف: ${error.message}`)
-    } else {
-      onUpdate()
-      router.refresh()
+      const { error } = await supabase.from('orders').delete().eq('id', order.id)
+      if (error) {
+        await enqueueSync('orders', 'delete', order.id, { id: order.id })
+        onUpdate()
+      } else {
+        onUpdate()
+        router.refresh()
+      }
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -250,11 +293,31 @@ export default function OrderCard({
 
     if (!isPro) {
       setLoading(true)
+      const nowIso = new Date().toISOString()
+      await db.orders.update(order.id, {
+        status: 'delivered',
+        workflow_stage: 'delivered',
+        updated_at: nowIso,
+        _dirty: 1,
+      })
+
+      if (!isBrowserOnline()) {
+        await enqueueSync('orders', 'update', order.id, {
+          id: order.id,
+          status: 'delivered',
+          workflow_stage: 'delivered',
+          delivered_to: order.customer_name,
+        })
+        setLoading(false)
+        onUpdate()
+        return
+      }
+
       const itemIds = (order.order_items || []).map((i) => i.id)
       if (itemIds.length > 0) {
         await supabase
           .from('order_items')
-          .update({ is_delivered: true, delivered_at: new Date().toISOString() })
+          .update({ is_delivered: true, delivered_at: nowIso })
           .in('id', itemIds)
       }
       await supabase
@@ -294,7 +357,6 @@ export default function OrderCard({
       }`}
       dir="rtl"
     >
-      {/* Top Row: Customer, Order Number, Stage, Deadline Alert */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -348,7 +410,6 @@ export default function OrderCard({
           </div>
         </div>
 
-        {/* Right: Pricing & Payment Status */}
         <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
           <div className="text-left">
             <div className="text-base font-black text-white font-mono">
@@ -369,7 +430,6 @@ export default function OrderCard({
         </div>
       </div>
 
-      {/* 8-Stage Quick Stepper */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {WORKFLOW_STAGES.map((stage) => {
           const isActive = currentStage.key === stage.key
@@ -391,7 +451,6 @@ export default function OrderCard({
         })}
       </div>
 
-      {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-950/60">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -439,10 +498,8 @@ export default function OrderCard({
         </div>
       </div>
 
-      {/* Expanded Details */}
       {expanded && (
         <div className="pt-3 border-t border-emerald-950/70 space-y-4 text-xs">
-          {/* WhatsApp Templates */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -484,7 +541,6 @@ export default function OrderCard({
             )}
           </div>
 
-          {/* Fabric & Model Info */}
           {(order.fabric_source || order.fabric_meters || order.fabric_color || order.model_notes) && (
             <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-1.5">
               <div className="font-bold text-amber-400 flex items-center gap-1.5">
@@ -515,7 +571,6 @@ export default function OrderCard({
             </div>
           )}
 
-          {/* Reference Model Photos */}
           {modelPhotos.length > 0 && (
             <div className="space-y-2">
               <div className="font-bold text-slate-300 flex items-center gap-1.5">
@@ -537,7 +592,6 @@ export default function OrderCard({
             </div>
           )}
 
-          {/* Measurements */}
           {order.measurements && Object.values(order.measurements).some(Boolean) && (
             <div className="rounded-xl bg-[#090D0B] border border-emerald-950/70 p-3 space-y-2">
               <div className="font-bold text-amber-400 flex items-center gap-1.5">
@@ -563,7 +617,6 @@ export default function OrderCard({
             </div>
           )}
 
-          {/* Order Items & Artisan Assignment */}
           <div className="space-y-2">
             <div className="font-bold text-slate-300">القطع والخدمات</div>
             <div className="space-y-2">
@@ -613,7 +666,6 @@ export default function OrderCard({
         </div>
       )}
 
-      {/* Modals */}
       <PartialDeliveryModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
@@ -621,6 +673,30 @@ export default function OrderCard({
         onConfirm={async (selectedItemIds, deliveredTo) => {
           setLoading(true)
           const nowIso = new Date().toISOString()
+          const allItems = order.order_items || []
+          const alreadyDelivered = allItems.filter((i) => i.is_delivered).map((i) => i.id)
+          const totalDeliveredCount = new Set([...alreadyDelivered, ...selectedItemIds]).size
+          const allDone = totalDeliveredCount >= allItems.length
+
+          if (!isBrowserOnline()) {
+            await db.orders.update(order.id, {
+              status: allDone ? 'delivered' : order.status,
+              workflow_stage: allDone ? 'delivered' : order.workflow_stage || 'ready',
+              updated_at: nowIso,
+              _dirty: 1,
+            })
+            await enqueueSync('orders', 'update', order.id, {
+              id: order.id,
+              status: allDone ? 'delivered' : order.status,
+              workflow_stage: allDone ? 'delivered' : order.workflow_stage || 'ready',
+              delivered_to: deliveredTo,
+            })
+            setLoading(false)
+            setIsModalOpen(false)
+            onUpdate()
+            return
+          }
+
           if (selectedItemIds.length > 0) {
             await supabase
               .from('order_items')
@@ -631,11 +707,6 @@ export default function OrderCard({
               })
               .in('id', selectedItemIds)
           }
-
-          const allItems = order.order_items || []
-          const alreadyDelivered = allItems.filter((i) => i.is_delivered).map((i) => i.id)
-          const totalDeliveredCount = new Set([...alreadyDelivered, ...selectedItemIds]).size
-          const allDone = totalDeliveredCount >= allItems.length
 
           if (allDone) {
             await supabase
@@ -672,7 +743,6 @@ export default function OrderCard({
         }}
       />
 
-      {/* Photo Lightbox */}
       {previewPhoto && (
         <div
           className="fixed inset-0 z-[110] bg-black/85 flex items-center justify-center p-4"

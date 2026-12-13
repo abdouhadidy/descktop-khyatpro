@@ -17,6 +17,7 @@ import {
   Eye,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { enqueueSync, isBrowserOnline } from '@/lib/db'
 import { useRouter } from 'next/navigation'
 
 interface Shop {
@@ -67,8 +68,14 @@ export default function SettingsClient({ shop }: { shop: Shop }) {
   const [success, setSuccess] = useState(false)
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return
+
+    if (!isBrowserOnline()) {
+      alert('الاتصال بالإنترنت غير متوفر؛ رفع الشعار يتطلب اتصالاً مباشراً.')
+      return
+    }
+
     try {
-      if (!e.target.files || e.target.files.length === 0) return
       setUploading(true)
 
       const file = e.target.files[0]
@@ -84,7 +91,7 @@ export default function SettingsClient({ shop }: { shop: Shop }) {
       const { data } = supabase.storage.from('logos').getPublicUrl(filePath)
       setForm((p) => ({ ...p, logo_url: data.publicUrl }))
     } catch (error) {
-      console.error('Error uploading logo:', error)
+      console.warn('Error uploading logo:', error)
       alert('حدث خطأ أثناء رفع الشعار، يرجى المحاولة مرة أخرى.')
     } finally {
       setUploading(false)
@@ -96,43 +103,74 @@ export default function SettingsClient({ shop }: { shop: Shop }) {
     setLoading(true)
     setSuccess(false)
 
-    const { error } = await supabase
-      .from('shops')
-      .update({
-        name: form.name,
-        phone: form.phone,
-        address: form.address,
-        theme_color: form.theme_color,
-        invoice_start_number: Number(form.invoice_start_number),
-        logo_url: form.logo_url,
-        paper_size: form.paper_size,
-        footer_text: form.footer_text,
-        show_logo: form.show_logo,
-        show_phone: form.show_phone,
-      })
-      .eq('id', shop.id)
-
-    if (!error) {
-      setSuccess(true)
-      setTimeout(() => setSuccess(false), 3000)
-      router.refresh()
-    } else {
-      console.error('Error updating shop:', error)
-      alert('حدث خطأ أثناء حفظ الإعدادات.')
+    const payload = {
+      name: form.name,
+      phone: form.phone,
+      address: form.address,
+      theme_color: form.theme_color,
+      invoice_start_number: Number(form.invoice_start_number),
+      logo_url: form.logo_url,
+      paper_size: form.paper_size,
+      footer_text: form.footer_text,
+      show_logo: form.show_logo,
+      show_phone: form.show_phone,
     }
 
-    setLoading(false)
+    if (!isBrowserOnline()) {
+      try {
+        await enqueueSync('shops', 'update', shop.id, payload)
+        setSuccess(true)
+        setTimeout(() => setSuccess(false), 3000)
+      } catch (queueErr) {
+        console.warn('Error queueing offline shop settings:', queueErr)
+        alert('تعذر حفظ الإعدادات محلياً.')
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+
+    try {
+      const { error } = await supabase
+        .from('shops')
+        .update(payload)
+        .eq('id', shop.id)
+
+      if (!error) {
+        setSuccess(true)
+        setTimeout(() => setSuccess(false), 3000)
+        if (isBrowserOnline()) {
+          router.refresh()
+        }
+      } else {
+        console.warn('Shop update queued for sync:', error)
+        await enqueueSync('shops', 'update', shop.id, payload)
+        setSuccess(true)
+        setTimeout(() => setSuccess(false), 3000)
+      }
+    } catch (err) {
+      console.warn('Network fallback while updating shop:', err)
+      await enqueueSync('shops', 'update', shop.id, payload)
+      setSuccess(true)
+      setTimeout(() => setSuccess(false), 3000)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleLogout = async () => {
     try {
       setLogoutLoading(true)
-      const { error } = await supabase.auth.signOut()
-      if (error) throw error
+      if (isBrowserOnline()) {
+        const { error } = await supabase.auth.signOut()
+        if (error) throw error
+      }
       router.replace('/login')
-      router.refresh()
+      if (isBrowserOnline()) {
+        router.refresh()
+      }
     } catch (error) {
-      console.error('Error logging out:', error)
+      console.warn('Error logging out:', error)
       alert('حدث خطأ أثناء تسجيل الخروج، يرجى المحاولة مرة أخرى.')
     } finally {
       setLogoutLoading(false)

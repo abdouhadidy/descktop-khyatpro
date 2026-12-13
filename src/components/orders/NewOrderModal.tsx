@@ -4,6 +4,12 @@ import { useState, useEffect, useRef } from 'react'
 import { X, Plus, Trash2, Loader2, Pencil, Search, ChevronDown, User } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
+import {
+  db,
+  generateLocalId,
+  enqueueSync,
+  isBrowserOnline,
+} from '@/lib/db'
 
 interface Service {
   id: string
@@ -267,39 +273,51 @@ export default function NewOrderModal({ shopId, onClose }: { shopId: string; onC
   useEffect(() => {
     setIsMounted(true)
 
-    supabase
-      .from('services')
-      .select('*')
-      .eq('shop_id', shopId)
-      .then(({ data }) => {
-        const fetchedServices = (data || []) as Service[]
-        setServices(fetchedServices)
-        
-        const match = fetchedServices.find(s => s.service_type === 'traditional') || fetchedServices[0]
-        if (match) {
-          setItems([{
-            service_id: match.id,
-            service_name: match.name,
-            quantity: 1,
-            price: match.price,
-            color: '',
-            process_type: 'traditional'
-          }])
-        }
-      })
+    const loadData = async () => {
+      try {
+        if (isBrowserOnline()) {
+          const { data } = await supabase
+            .from('services')
+            .select('*')
+            .eq('shop_id', shopId)
 
-    supabase
-      .from('customer_summary_view')
-      .select('customer_name, customer_phone')
-      .eq('shop_id', shopId)
-      .then(({ data }) => {
-        if (data) {
-          setCustomers(data.map(item => ({
-            name: item.customer_name,
-            phone: item.customer_phone
-          })))
+          const fetchedServices = (data || []) as Service[]
+          setServices(fetchedServices)
+
+          const match = fetchedServices.find(s => s.service_type === 'traditional') || fetchedServices[0]
+          if (match) {
+            setItems([{
+              service_id: match.id,
+              service_name: match.name,
+              quantity: 1,
+              price: match.price,
+              color: '',
+              process_type: 'traditional'
+            }])
+          }
+
+          const { data: custData } = await supabase
+            .from('customer_summary_view')
+            .select('customer_name, customer_phone')
+            .eq('shop_id', shopId)
+
+          if (custData) {
+            setCustomers(custData.map(item => ({
+              name: item.customer_name,
+              phone: item.customer_phone
+            })))
+            return
+          }
         }
-      })
+
+        const localCusts = await db.customers.toArray()
+        if (localCusts.length > 0) {
+          setCustomers(localCusts.map(c => ({ name: c.full_name, phone: c.phone || null })))
+        }
+      } catch (_) {}
+    }
+
+    void loadData()
   }, [shopId])
 
   if (!isMounted) return null
@@ -357,7 +375,7 @@ export default function NewOrderModal({ shopId, onClose }: { shopId: string; onC
   }
 
   const removeItem = (index: number) => {
-    if (items.length === 1) return 
+    if (items.length === 1) return
     setItems(prev => prev.filter((_, i) => i !== index))
   }
 
@@ -368,15 +386,53 @@ export default function NewOrderModal({ shopId, onClose }: { shopId: string; onC
     if (items.length === 0 || !items[0].service_id) return
     setLoading(true)
 
+    const nowIso = new Date().toISOString()
+    const orderId = generateLocalId('ord')
+    const paidVal = parseFloat(form.amount_paid) || 0
+    const remainingVal = Math.max(0, totalAmount - paidVal)
+    const resolvedShopId = shopId || 'offline-shop'
+
     try {
-      const { data: order, error: orderError } = await supabase
-        .from('orders')
-        .insert({
-          shop_id: shopId,
+      await db.orders.put({
+        id: orderId,
+        shop_id: resolvedShopId,
+        customer_id: generateLocalId('cust'),
+        garment_type: items[0]?.service_name || null,
+        status: 'pending',
+        total_amount: totalAmount,
+        paid_amount: paidVal,
+        remaining_amount: remainingVal,
+        delivery_date: form.delivery_date || null,
+        notes: form.customer_name,
+        created_at: nowIso,
+        updated_at: nowIso,
+        _dirty: 1,
+      })
+
+      if (!isBrowserOnline()) {
+        await enqueueSync('orders', 'insert', orderId, {
+          id: orderId,
+          shop_id: resolvedShopId,
           customer_name: form.customer_name,
           customer_phone: form.customer_phone || null,
           total_amount: totalAmount,
-          amount_paid: parseFloat(form.amount_paid) || 0,
+          amount_paid: paidVal,
+          delivery_date: form.delivery_date || null,
+          status: 'pending',
+          created_at: nowIso,
+        })
+        onClose()
+        return
+      }
+
+      const { data: order, error: orderError } = await supabase
+        .from('orders')
+        .insert({
+          shop_id: resolvedShopId,
+          customer_name: form.customer_name,
+          customer_phone: form.customer_phone || null,
+          total_amount: totalAmount,
+          amount_paid: paidVal,
           delivery_date: form.delivery_date || null,
           status: 'pending',
         })
@@ -396,11 +452,23 @@ export default function NewOrderModal({ shopId, onClose }: { shopId: string; onC
       }))
 
       await supabase.from('order_items').insert(orderItems)
+      await db.orders.update(orderId, { _dirty: 0 })
 
       router.refresh()
       onClose()
     } catch (err) {
-      console.error(err)
+      await enqueueSync('orders', 'insert', orderId, {
+        id: orderId,
+        shop_id: resolvedShopId,
+        customer_name: form.customer_name,
+        customer_phone: form.customer_phone || null,
+        total_amount: totalAmount,
+        amount_paid: paidVal,
+        delivery_date: form.delivery_date || null,
+        status: 'pending',
+        created_at: nowIso,
+      })
+      onClose()
     } finally {
       setLoading(false)
     }

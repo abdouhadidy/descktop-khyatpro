@@ -9,57 +9,102 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode
 }) {
-const supabase = await createClient()
+  const supabase = await createClient()
 
-  // 1. التحقق من المستخدم
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
+  let user: Awaited<ReturnType<typeof supabase.auth.getUser>>['data']['user'] = null
+  let authNetworkError = false
 
-  // تشيك صارم بالبريد الإلكتروني للـ Superadmin
-  const isSuperAdmin = user.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL
+  try {
+    const { data, error } = await supabase.auth.getUser()
 
-  // 2. جلب بيانات المحل
-  const { data: shop } = await supabase
-    .from('shops')
-    .select('id, name, theme_color')
-    .eq('owner_id', user.id)
-    .single()
+    if (error) {
+      const msg = error.message.toLowerCase()
+      if (
+        msg.includes('fetch') ||
+        msg.includes('network') ||
+        msg.includes('failed')
+      ) {
+        authNetworkError = true
+      }
+    }
+    user = data?.user ?? null
+  } catch (_) {
+    authNetworkError = true
+  }
 
-  if (!shop) redirect('/login')
+  // إذا لم يكن هناك مستخدم ولم يكن هناك خطأ شبكة، ارجع إلى صفحة الدخول
+  if (!user && !authNetworkError) {
+    redirect('/login')
+  }
+
+  const isSuperAdmin = Boolean(
+    user?.email &&
+      process.env.NEXT_PUBLIC_ADMIN_EMAIL &&
+      user.email.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase()
+  )
+
+  let shop: { id: string; name: string; theme_color: string | null } | null = null
+
+  if (user) {
+    try {
+      const { data: shopData } = await supabase
+        .from('shops')
+        .select('id, name, theme_color')
+        .eq('owner_id', user.id)
+        .single()
+      shop = shopData
+    } catch (_) {
+      shop = null
+    }
+  }
+
+  // إذا كان المستخدم موجوداً ولا يوجد محل ولم يكن هناك خطأ شبكة، ارجع إلى صفحة الدخول
+  if (user && !shop && !authNetworkError) {
+    redirect('/login')
+  }
+
+  const effectiveShop = shop ?? {
+    id: 'offline-shop',
+    name: user?.user_metadata?.shop_name || 'محلي (وضع Offline)',
+    theme_color: null,
+  }
 
   let subscriptionStatus = 'trial'
   let planType = 'monthly'
-  let isPro = false
+  let isPro = true
   let daysLeft: number | null = null
 
   if (isSuperAdmin) {
     subscriptionStatus = 'active'
     planType = 'yearly'
     isPro = true
-  } else {
-    const { data: subscription } = await supabase
-      .from('subscriptions')
-      .select('status, plan_type, end_date')
-      .eq('shop_id', shop.id)
-      .maybeSingle()
+  } else if (shop && !authNetworkError) {
+    try {
+      const { data: subscription } = await supabase
+        .from('subscriptions')
+        .select('status, plan_type, end_date')
+        .eq('shop_id', shop.id)
+        .maybeSingle()
 
-    const rawStatus = subscription?.status || 'trial'
-    const endDate = subscription?.end_date ? new Date(subscription.end_date) : null
-    const now = new Date()
-    const isNotExpired = !endDate || endDate > now
+      const rawStatus = subscription?.status || 'trial'
+      const endDate = subscription?.end_date ? new Date(subscription.end_date) : null
+      const now = new Date()
+      const isNotExpired = !endDate || endDate > now
 
-    isPro = (rawStatus === 'active' || rawStatus === 'trial') && isNotExpired
-    subscriptionStatus = isPro ? rawStatus : 'free'
-    planType = subscription?.plan_type || 'monthly'
+      isPro = (rawStatus === 'active' || rawStatus === 'trial') && isNotExpired
+      subscriptionStatus = isPro ? rawStatus : 'free'
+      planType = subscription?.plan_type || 'monthly'
 
-    if (endDate && endDate > now) {
-      daysLeft = Math.ceil(
-        (endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-      )
-    } else if (!isPro) {
-      daysLeft = 0
+      if (endDate && endDate > now) {
+        daysLeft = Math.ceil(
+          (endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+        )
+      } else if (!isPro) {
+        daysLeft = 0
+      }
+    } catch (_) {
+      subscriptionStatus = 'trial'
+      isPro = true
     }
   }
 
@@ -68,7 +113,7 @@ const supabase = await createClient()
       isPro={isPro}
       status={subscriptionStatus}
       daysLeft={daysLeft}
-      shopName={shop.name}
+      shopName={effectiveShop.name}
     >
       <div className="min-h-screen bg-[#020617] text-slate-100 overflow-x-hidden flex flex-col relative">
         <div
@@ -78,9 +123,9 @@ const supabase = await createClient()
         <WelcomeAudio />
         <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
           <Header
-            shopName={shop.name}
+            shopName={effectiveShop.name}
             subscriptionStatus={subscriptionStatus}
-            shopId={shop.id}
+            shopId={effectiveShop.id}
             initialPlanType={planType}
           />
           <main className="min-w-0 flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 lg:py-8">

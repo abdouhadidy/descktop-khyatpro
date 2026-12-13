@@ -17,9 +17,18 @@ import {
   ShoppingBag,
   Users,
   Package,
+  Wifi,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { usePro } from '@/components/providers/ProProvider'
+import {
+  flushSyncQueue,
+  getPendingSyncCount,
+  isBrowserOnline,
+  pullInitialDataFromSupabase,
+} from '@/lib/db'
 
 interface HeaderProps {
   shopName: string
@@ -102,9 +111,70 @@ export default function Header({
 
   const [currentStatus, setCurrentStatus] = useState(subscriptionStatus)
   const [currentPlan, setCurrentPlan] = useState(initialPlanType)
+  const [isOnline, setIsOnline] = useState<boolean>(true)
+  const [pendingSync, setPendingSync] = useState<number>(0)
+  const [isSyncingNow, setIsSyncingNow] = useState<boolean>(false)
+
+  const refreshSyncStatus = async () => {
+    setIsOnline(isBrowserOnline())
+    try {
+      const count = await getPendingSyncCount()
+      setPendingSync(count)
+    } catch (_) {}
+  }
+
+  const handleManualSync = async () => {
+    if (!isBrowserOnline() || isSyncingNow) return
+    setIsSyncingNow(true)
+    try {
+      if (shopId && shopId !== 'offline-shop') {
+        await pullInitialDataFromSupabase(shopId)
+      }
+      await flushSyncQueue()
+    } finally {
+      await refreshSyncStatus()
+      setIsSyncingNow(false)
+      router.refresh()
+    }
+  }
 
   useEffect(() => {
-    if (!shopId) return
+    void refreshSyncStatus()
+
+    const handleOnline = async () => {
+      setIsOnline(true)
+      if (shopId && shopId !== 'offline-shop') {
+        await pullInitialDataFromSupabase(shopId)
+      }
+      await flushSyncQueue()
+      await refreshSyncStatus()
+      router.refresh()
+    }
+
+    const handleOffline = () => {
+      setIsOnline(false)
+      void refreshSyncStatus()
+    }
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+
+    const syncPoll = setInterval(() => {
+      void refreshSyncStatus()
+      if (isBrowserOnline()) {
+        void flushSyncQueue().then(() => refreshSyncStatus())
+      }
+    }, 15000)
+
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+      clearInterval(syncPoll)
+    }
+  }, [shopId, router])
+
+  useEffect(() => {
+    if (!shopId || !isBrowserOnline()) return
 
     const subscriptionChannel = supabase
       .channel(`realtime-sub-${shopId}`)
@@ -128,10 +198,11 @@ export default function Header({
     return () => {
       supabase.removeChannel(subscriptionChannel)
     }
-  }, [shopId, supabase, router])
+  }, [shopId, supabase, router, isOnline])
 
   useEffect(() => {
     const syncSubscriptionState = async () => {
+      if (!isBrowserOnline()) return
       try {
         const {
           data: { user },
@@ -174,10 +245,10 @@ export default function Header({
     }
 
     syncSubscriptionState()
-  }, [shopId, supabase])
+  }, [shopId, supabase, isOnline])
 
   const syncAutoNotifications = async () => {
-    if (!shopId) return
+    if (!shopId || !isBrowserOnline()) return
     try {
       const todayStr = new Date().toISOString().split('T')[0]
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
@@ -249,7 +320,7 @@ export default function Header({
   }
 
   const fetchNotifications = async () => {
-    if (!shopId) return
+    if (!shopId || !isBrowserOnline()) return
     try {
       const { data: notifs } = await supabase
         .from('notifications')
@@ -279,7 +350,7 @@ export default function Header({
     }, 5 * 60 * 1000)
 
     return () => clearInterval(interval)
-  }, [shopId])
+  }, [shopId, isOnline])
 
   const markAsRead = async (id: string) => {
     const { error } = await supabase
@@ -330,7 +401,9 @@ export default function Header({
   }
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut()
+    try {
+      await supabase.auth.signOut()
+    } catch (_) {}
     router.push('/login')
     router.refresh()
   }
@@ -405,6 +478,39 @@ export default function Header({
         )}
 
         <div className="flex items-center gap-2 relative shrink-0">
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={!isOnline || isSyncingNow}
+            title={
+              isOnline
+                ? 'مزامنة البيانات المحلية مع السحابة'
+                : 'وضع Offline — العمليات محفوظة محلياً'
+            }
+            className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1.5 rounded-xl border transition-all ${
+              !isOnline
+                ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                : pendingSync > 0
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25 cursor-pointer'
+                : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+            }`}
+          >
+            {isSyncingNow ? (
+              <RefreshCw size={12} className="animate-spin" />
+            ) : isOnline ? (
+              <Wifi size={12} />
+            ) : (
+              <WifiOff size={12} />
+            )}
+            <span>
+              {!isOnline
+                ? 'Offline'
+                : pendingSync > 0
+                ? `مزامنة (${pendingSync})`
+                : 'متصل'}
+            </span>
+          </button>
+
           {!isPro && (
             <Link
               href="/dashboard/subscription"

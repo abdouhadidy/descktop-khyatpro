@@ -30,6 +30,12 @@ import InvoiceTemplate from '@/components/invoice/InvoiceTemplate'
 import BarcodeOrderLookup from '@/components/caisse/BarcodeOrderLookup'
 import MeasurementModal from '@/components/orders/MeasurementModal'
 import { GarmentType, FabricSource, GARMENT_TYPES, getGarmentLabel } from '@/lib/tailoring'
+import {
+  db,
+  generateLocalId,
+  enqueueSync,
+  isBrowserOnline,
+} from '@/lib/db'
 
 interface ServiceItem {
   id: string
@@ -59,7 +65,6 @@ interface ShopData {
 }
 
 const DEFAULT_ARTICLES = [
-  // خياطة تقليدية
   { name: 'جلابة رجال', type: 'خياطة تقليدية', price: 180 },
   { name: 'جلابة نساء', type: 'خياطة تقليدية', price: 220 },
   { name: 'جلابة صوف', type: 'خياطة تقليدية', price: 250 },
@@ -75,8 +80,6 @@ const DEFAULT_ARTICLES = [
   { name: 'شال كاب', type: 'خياطة تقليدية', price: 70 },
   { name: 'زيف', type: 'خياطة تقليدية', price: 40 },
   { name: 'سروال قندريسي', type: 'خياطة تقليدية', price: 90 },
-
-  // خياطة عصرية
   { name: 'كوستيم', type: 'خياطة عصرية', price: 650 },
   { name: 'فيستة', type: 'خياطة عصرية', price: 320 },
   { name: 'مونطو', type: 'خياطة عصرية', price: 380 },
@@ -89,24 +92,18 @@ const DEFAULT_ARTICLES = [
   { name: 'لباس عمل', type: 'خياطة عصرية', price: 160 },
   { name: 'وزرة', type: 'خياطة عصرية', price: 100 },
   { name: 'جاكيط', type: 'خياطة عصرية', price: 260 },
-
-  // طرز وعقاد
   { name: 'طرز رباطي', type: 'طرز وعقاد', price: 180 },
   { name: 'طرز فاسي', type: 'طرز وعقاد', price: 200 },
   { name: 'زواق المعلم', type: 'طرز وعقاد', price: 150 },
   { name: 'سفيفة وعقاد', type: 'طرز وعقاد', price: 120 },
   { name: 'تنبات بالعقيق', type: 'طرز وعقاد', price: 220 },
   { name: 'راندة يدوية', type: 'طرز وعقاد', price: 250 },
-
-  // تعديلات وإصلاح
   { name: 'تقصير سروال', type: 'تعديلات وإصلاح', price: 20 },
   { name: 'تقصير جلابة', type: 'تعديلات وإصلاح', price: 30 },
   { name: 'تضييق أو توسيع', type: 'تعديلات وإصلاح', price: 35 },
   { name: 'تبديل سنسلة', type: 'تعديلات وإصلاح', price: 30 },
   { name: 'تبديل بطانة', type: 'تعديلات وإصلاح', price: 80 },
   { name: 'رتق وإصلاح عام', type: 'تعديلات وإصلاح', price: 25 },
-
-  // ستائر ومفروشات
   { name: 'طلامط عاديين متر', type: 'ستائر ومفروشات', price: 25 },
   { name: 'طلامط سبيسيال متر', type: 'ستائر ومفروشات', price: 40 },
   { name: 'خامية كبيرة', type: 'ستائر ومفروشات', price: 120 },
@@ -277,7 +274,6 @@ export default function CaissePage() {
   const [orderNotes, setOrderNotes] = useState('')
   const [measurements, setMeasurements] = useState<Record<string, string>>({})
 
-  // Fabric & Model Details
   const [showTailoringPanel, setShowTailoringPanel] = useState(false)
   const [fabricSource, setFabricSource] = useState<FabricSource>('client')
   const [fabricMeters, setFabricMeters] = useState('')
@@ -286,7 +282,6 @@ export default function CaissePage() {
   const [quickItem, setQuickItem] = useState<ServiceItem | null>(null)
   const [quickAgreedPrice, setQuickAgreedPrice] = useState('')
 
-  // Itemized Pricing Breakdown
   const [showPricingBreakdown, setShowPricingBreakdown] = useState(false)
   const [fabricCost, setFabricCost] = useState('')
   const [sewingCost, setSewingCost] = useState('')
@@ -294,7 +289,14 @@ export default function CaissePage() {
   const [accessoriesCost, setAccessoriesCost] = useState('')
   const [profitMargin, setProfitMargin] = useState('')
 
-  const [shop, setShop] = useState<ShopData | null>(null)
+  const [shop, setShop] = useState<ShopData | null>({
+    id: 'offline-shop',
+    name: 'محلي',
+    phone: null,
+    address: null,
+    theme_color: '#d97706',
+    paper_size: '58mm',
+  })
 
   const [isDarkMode, setIsDarkMode] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -334,35 +336,53 @@ export default function CaissePage() {
   }, [])
 
   const fetchCustomerSuggestions = async (term: string) => {
-    if (!term || term.trim().length === 0 || !shop?.id) {
+    if (!term || term.trim().length === 0) {
       setNameSuggestions([])
       setShowNameSuggestions(false)
       return
     }
 
+    const cleanTerm = term.trim()
     try {
-      const cleanTerm = term.trim()
-      const { data, error } = await supabase
-        .from('customers')
-        .select('id, name, phone, city')
-        .eq('shop_id', shop.id)
-        .or(`name.ilike.%${cleanTerm}%,phone.ilike.%${cleanTerm}%`)
-        .limit(10)
+      if (isBrowserOnline() && shop?.id && shop.id !== 'offline-shop') {
+        const { data, error } = await supabase
+          .from('customers')
+          .select('id, name, phone, city')
+          .eq('shop_id', shop.id)
+          .or(`name.ilike.%${cleanTerm}%,phone.ilike.%${cleanTerm}%`)
+          .limit(10)
 
-      if (!error && data && data.length > 0) {
-        setNameSuggestions(
-          data.map((d) => ({
-            id: d.id,
-            customer_name: d.name,
-            customer_phone: d.phone,
-            city: d.city,
-          }))
-        )
-        setShowNameSuggestions(true)
-      } else {
-        setNameSuggestions([])
-        setShowNameSuggestions(false)
+        if (!error && data && data.length > 0) {
+          setNameSuggestions(
+            data.map((d) => ({
+              id: d.id,
+              customer_name: d.name,
+              customer_phone: d.phone,
+              city: d.city,
+            }))
+          )
+          setShowNameSuggestions(true)
+          return
+        }
       }
+
+      const localCusts = await db.customers.toArray()
+      const matches = localCusts
+        .filter(
+          (c) =>
+            normalizeText(c.full_name).includes(normalizeText(cleanTerm)) ||
+            (c.phone && c.phone.includes(cleanTerm))
+        )
+        .slice(0, 10)
+        .map((c) => ({
+          id: c.id,
+          customer_name: c.full_name,
+          customer_phone: c.phone,
+          city: null,
+        }))
+
+      setNameSuggestions(matches)
+      setShowNameSuggestions(matches.length > 0)
     } catch (err) {
       console.error('Error fetching customers:', err)
     }
@@ -390,31 +410,33 @@ export default function CaissePage() {
     setShowNameSuggestions(false)
     setNameSuggestions([])
 
-    if (shop?.id) {
-      const { data: savedMeas } = await supabase
-        .from('customer_measurements')
-        .select('*')
-        .eq('shop_id', shop.id)
-        .or(
-          c.id
-            ? `customer_id.eq.${c.id},customer_name.eq.${c.customer_name}`
-            : `customer_name.eq.${c.customer_name}`
-        )
-        .order('measured_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
+    if (isBrowserOnline() && shop?.id && shop.id !== 'offline-shop') {
+      try {
+        const { data: savedMeas } = await supabase
+          .from('customer_measurements')
+          .select('*')
+          .eq('shop_id', shop.id)
+          .or(
+            c.id
+              ? `customer_id.eq.${c.id},customer_name.eq.${c.customer_name}`
+              : `customer_name.eq.${c.customer_name}`
+          )
+          .order('measured_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
 
-      if (savedMeas && savedMeas.measurements) {
-        setGarmentType((savedMeas.garment_type as GarmentType) || 'djellaba_caftan')
-        setMeasurements(savedMeas.measurements as Record<string, string>)
-        setLatestSavedMeasurements(savedMeas.measurements as Record<string, string>)
-        setRecalledDate(
-          new Date(savedMeas.measured_at || savedMeas.created_at).toLocaleDateString('fr-FR')
-        )
-      } else {
-        setRecalledDate(null)
-        setLatestSavedMeasurements(null)
-      }
+        if (savedMeas && savedMeas.measurements) {
+          setGarmentType((savedMeas.garment_type as GarmentType) || 'djellaba_caftan')
+          setMeasurements(savedMeas.measurements as Record<string, string>)
+          setLatestSavedMeasurements(savedMeas.measurements as Record<string, string>)
+          setRecalledDate(
+            new Date(savedMeas.measured_at || savedMeas.created_at).toLocaleDateString('fr-FR')
+          )
+        } else {
+          setRecalledDate(null)
+          setLatestSavedMeasurements(null)
+        }
+      } catch (_) {}
     }
   }
 
@@ -422,10 +444,32 @@ export default function CaissePage() {
     const fetchServicesAndShop = async () => {
       setLoadingServices(true)
       try {
+        if (!isBrowserOnline()) {
+          setServices(
+            DEFAULT_ARTICLES.map((d, i) => ({
+              id: `def-${i}`,
+              name: d.name,
+              serviceType: d.type,
+              price: d.price,
+            }))
+          )
+          return
+        }
+
         const {
           data: { user },
         } = await supabase.auth.getUser()
-        if (!user) return
+        if (!user) {
+          setServices(
+            DEFAULT_ARTICLES.map((d, i) => ({
+              id: `def-${i}`,
+              name: d.name,
+              serviceType: d.type,
+              price: d.price,
+            }))
+          )
+          return
+        }
 
         const { data: shopData } = await supabase
           .from('shops')
@@ -607,48 +651,51 @@ export default function CaissePage() {
       alert('الرجاء إدخال اسم الزبون!')
       return
     }
-    if (!shop?.id) {
-      alert('تعذر العثور على بيانات المحل!')
-      return
-    }
+
+    const resolvedShopId = shop?.id || 'offline-shop'
+    const orderId = generateLocalId('ord')
+    const nowIso = new Date().toISOString()
+    const resolvedCustomerId = selectedCustomerId || generateLocalId('cust')
 
     setIsSubmitting(true)
     try {
-      // 1. Upsert customer if not walk-in
-      let resolvedCustomerId = selectedCustomerId
-      if (customerName.trim() !== 'زبون عابر' && !resolvedCustomerId) {
-        const cleanPhone = customerPhone.trim() || null
-        if (cleanPhone) {
-          const { data: existingCust } = await supabase
-            .from('customers')
-            .select('id')
-            .eq('shop_id', shop.id)
-            .eq('phone', cleanPhone)
-            .maybeSingle()
-          if (existingCust?.id) {
-            resolvedCustomerId = existingCust.id
-          }
-        }
-        if (!resolvedCustomerId) {
-          const { data: newCust } = await supabase
-            .from('customers')
-            .insert({
-              shop_id: shop.id,
-              name: customerName.trim(),
-              phone: cleanPhone,
-              city: customerCity.trim() || null,
-            })
-            .select('id')
-            .single()
-          if (newCust?.id) resolvedCustomerId = newCust.id
-        }
+      if (customerName.trim() !== 'زبون عابر') {
+        await db.customers.put({
+          id: resolvedCustomerId,
+          shop_id: resolvedShopId,
+          full_name: customerName.trim(),
+          phone: customerPhone.trim() || null,
+          notes: customerCity.trim() || null,
+          measurements: Object.values(measurements).some(Boolean) ? measurements : null,
+          created_at: nowIso,
+          updated_at: nowIso,
+          _dirty: 1,
+        })
       }
 
-      // 2. Insert order
-      const { data: insertedOrder, error: orderError } = await supabase
-        .from('orders')
-        .insert({
-          shop_id: shop.id,
+      await db.orders.put({
+        id: orderId,
+        shop_id: resolvedShopId,
+        customer_id: resolvedCustomerId,
+        garment_type: garmentType,
+        status: 'pending',
+        total_amount: effectiveTotal,
+        paid_amount: paidNum,
+        remaining_amount: remaining,
+        delivery_date: deliveryDate || null,
+        notes: orderNotes.trim() || customerName.trim(),
+        created_at: nowIso,
+        updated_at: nowIso,
+        _dirty: 1,
+      })
+
+      let finalOrderId = orderId
+      let finalOrderNumber = Math.floor(100 + Math.random() * 899)
+
+      if (!isBrowserOnline() || resolvedShopId === 'offline-shop') {
+        await enqueueSync('orders', 'insert', orderId, {
+          id: orderId,
+          shop_id: resolvedShopId,
           customer_id: resolvedCustomerId,
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim() || null,
@@ -670,71 +717,98 @@ export default function CaissePage() {
           measurements: Object.values(measurements).some(Boolean) ? measurements : null,
           notes: orderNotes.trim() || null,
           status: 'pending',
+          created_at: nowIso,
         })
-        .select('id, order_number')
-        .single()
+      } else {
+        const { data: insertedOrder, error: orderError } = await supabase
+          .from('orders')
+          .insert({
+            shop_id: resolvedShopId,
+            customer_id: resolvedCustomerId,
+            customer_name: customerName.trim(),
+            customer_phone: customerPhone.trim() || null,
+            total_amount: effectiveTotal,
+            amount_paid: paidNum,
+            garment_type: garmentType,
+            fabric_source: fabricSource,
+            fabric_meters: parseFloat(fabricMeters) || 0,
+            fabric_color: fabricColor.trim() || null,
+            model_notes: modelNotes.trim() || null,
+            workflow_stage: 'new',
+            fitting_date: fittingDate || null,
+            delivery_date: deliveryDate || null,
+            fabric_cost: fabricCostNum,
+            sewing_cost: sewingCostNum,
+            embroidery_cost: embroideryCostNum,
+            accessories_cost: accessoriesCostNum,
+            profit_margin: profitMarginNum,
+            measurements: Object.values(measurements).some(Boolean) ? measurements : null,
+            notes: orderNotes.trim() || null,
+            status: 'pending',
+          })
+          .select('id, order_number')
+          .single()
 
-      if (orderError || !insertedOrder) {
-        console.error('Error inserting order:', orderError)
-        alert(`❌ حدث خطأ أثناء حفظ الطلبية: ${orderError?.message || 'حاول مرة أخرى'}`)
-        return
-      }
+        if (!orderError && insertedOrder) {
+          finalOrderId = insertedOrder.id
+          finalOrderNumber = Number(insertedOrder.order_number) || finalOrderNumber
 
-      // 3. Insert order_items
-      const itemsToInsert =
-        cart.length > 0
-          ? cart.map((item) => ({
+          const itemsToInsert =
+            cart.length > 0
+              ? cart.map((item) => ({
+                  order_id: insertedOrder.id,
+                  service_id: item.service.id.startsWith('def-') ? null : item.service.id,
+                  service_name: item.service.name,
+                  service_type: ARABIC_TO_DB_TYPE[item.service.serviceType] || 'traditional',
+                  quantity: item.quantity,
+                  price: item.service.price,
+                  is_delivered: false,
+                }))
+              : [
+                  {
+                    order_id: insertedOrder.id,
+                    service_id: null,
+                    service_name: getGarmentLabel(garmentType),
+                    service_type: 'traditional',
+                    quantity: 1,
+                    price: effectiveTotal,
+                    is_delivered: false,
+                  },
+                ]
+
+          await supabase.from('order_items').insert(itemsToInsert)
+
+          if (paidNum > 0) {
+            await supabase.from('order_payments').insert({
+              shop_id: resolvedShopId,
               order_id: insertedOrder.id,
-              service_id: item.service.id.startsWith('def-') ? null : item.service.id,
-              service_name: item.service.name,
-              service_type: ARABIC_TO_DB_TYPE[item.service.serviceType] || 'traditional',
-              quantity: item.quantity,
-              price: item.service.price,
-              is_delivered: false,
-            }))
-          : [
-              {
-                order_id: insertedOrder.id,
-                service_id: null,
-                service_name: getGarmentLabel(garmentType),
-                service_type: 'traditional',
-                quantity: 1,
-                price: effectiveTotal,
-                is_delivered: false,
-              },
-            ]
+              amount: paidNum,
+              payment_method: 'cash',
+              note: 'عربون أولي عند تسجيل الطلبية',
+            })
+          }
 
-      await supabase.from('order_items').insert(itemsToInsert)
+          if (Object.values(measurements).some(Boolean)) {
+            await supabase.from('customer_measurements').insert({
+              shop_id: resolvedShopId,
+              customer_id: resolvedCustomerId,
+              customer_name: customerName.trim(),
+              customer_phone: customerPhone.trim() || null,
+              garment_type: garmentType,
+              label: `طلبية #${insertedOrder.order_number || ''}`,
+              measurements: measurements,
+              notes: orderNotes.trim() || null,
+              measured_at: nowIso,
+            })
+          }
 
-      // 4. Insert initial payment row if paidNum > 0
-      if (paidNum > 0) {
-        await supabase.from('order_payments').insert({
-          shop_id: shop.id,
-          order_id: insertedOrder.id,
-          amount: paidNum,
-          payment_method: 'cash',
-          note: 'عربون أولي عند تسجيل الطلبية',
-        })
-      }
-
-      // 5. Insert NEW versioned measurement row (preserving history!)
-      if (Object.values(measurements).some(Boolean)) {
-        await supabase.from('customer_measurements').insert({
-          shop_id: shop.id,
-          customer_id: resolvedCustomerId,
-          customer_name: customerName.trim(),
-          customer_phone: customerPhone.trim() || null,
-          garment_type: garmentType,
-          label: `طلبية #${insertedOrder.order_number || ''}`,
-          measurements: measurements,
-          notes: orderNotes.trim() || null,
-          measured_at: new Date().toISOString(),
-        })
+          await db.orders.update(orderId, { _dirty: 0 })
+        }
       }
 
       setLastOrder({
-        id: insertedOrder.id,
-        orderNumber: Number(insertedOrder.order_number) || 100,
+        id: finalOrderId,
+        orderNumber: finalOrderNumber,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         cart:
@@ -869,7 +943,6 @@ export default function CaissePage() {
         }
       `}</style>
 
-      {/* Top Header Bar */}
       <header
         className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${theme.panelBorder} ${theme.panel} shrink-0`}
       >
@@ -911,7 +984,6 @@ export default function CaissePage() {
           </div>
         </div>
 
-        {/* Search Field + Barcode Order Lookup */}
         <div className="flex w-full sm:w-auto sm:flex-1 flex-wrap sm:flex-nowrap items-center gap-2 max-w-xl min-w-0">
           <div className="flex-1 relative">
             <Search className={`absolute right-3 top-2.5 w-3.5 h-3.5 ${theme.textMuted}`} />
@@ -926,7 +998,6 @@ export default function CaissePage() {
           {shop && <BarcodeOrderLookup shopId={shop.id} />}
         </div>
 
-        {/* Desktop Categories */}
         <div className="hidden md:flex items-center gap-1 overflow-x-auto">
           {categories.map((cat) => (
             <button
@@ -944,7 +1015,6 @@ export default function CaissePage() {
         </div>
       </header>
 
-      {/* Mobile Navigation Tabs */}
       <div className="lg:hidden flex border-b border-emerald-950/70 bg-[#101714] shrink-0">
         <button
           onClick={() => setActiveTab('items')}
@@ -973,7 +1043,6 @@ export default function CaissePage() {
         </button>
       </div>
 
-      {/* Mobile Horizontal Category Bar */}
       <div className="md:hidden flex items-center gap-1.5 px-3 py-2 border-b border-emerald-950/70 overflow-x-auto bg-[#101714]/60 no-scrollbar shrink-0">
         {categories.map((cat) => (
           <button
@@ -990,9 +1059,7 @@ export default function CaissePage() {
         ))}
       </div>
 
-      {/* Main Content Area */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_360px] overflow-hidden relative">
-        {/* Ultra-Compact 5-per-row Mobile Articles Grid */}
         <div
           className={`overflow-y-auto p-1.5 sm:p-2.5 flex-1 scroll-smooth ${
             activeTab === 'items' ? 'block' : 'hidden lg:block'
@@ -1043,7 +1110,6 @@ export default function CaissePage() {
             </div>
           )}
 
-          {/* Mobile Cart Floating Action */}
           {cartItemCount > 0 && activeTab === 'items' && (
             <div className="lg:hidden fixed bottom-4 left-4 right-4 z-40">
               <button
@@ -1060,7 +1126,6 @@ export default function CaissePage() {
           )}
         </div>
 
-        {/* Left Cart Panel */}
         <div
           className={`border-r ${theme.panelBorder} ${theme.panel} flex flex-col h-full overflow-hidden ${
             activeTab === 'cart' ? 'flex' : 'hidden lg:flex'
@@ -1205,7 +1270,6 @@ export default function CaissePage() {
           </div>
 
           <div className={`p-3 border-t ${theme.panelBorder} space-y-2 shrink-0 pb-16 lg:pb-3 max-h-[55vh] overflow-y-auto`}>
-            {/* Quick toggles: Fabric/Model & Itemized Pricing */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -1388,7 +1452,6 @@ export default function CaissePage() {
         </div>
       </div>
 
-      {/* POPUP الطباعة الديناميكي المربوط بـ InvoiceTemplate */}
       {showReceipt && lastOrder && shop && (
         <div
           className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -1451,7 +1514,6 @@ export default function CaissePage() {
         </div>
       )}
 
-      {/* Quick Tailoring Item Modal (Agreed Price + Fabric + Measurements) */}
       {quickItem && (
         <div
           className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
@@ -1482,7 +1544,6 @@ export default function CaissePage() {
               </button>
             </div>
 
-            {/* Fabric Source */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-slate-300">مصدر القماش</label>
               <div className="grid grid-cols-2 gap-2">
@@ -1538,7 +1599,6 @@ export default function CaissePage() {
               </div>
             </div>
 
-            {/* Agreed Price */}
             <div className="rounded-2xl bg-[#101714] border border-emerald-950/70 p-3.5 space-y-3">
               <div>
                 <label className="block text-xs font-bold text-amber-400 mb-1">
@@ -1599,7 +1659,6 @@ export default function CaissePage() {
               </div>
             </div>
 
-            {/* Measurements Button */}
             <button
               type="button"
               onClick={() => setShowMeasurementsModal(true)}

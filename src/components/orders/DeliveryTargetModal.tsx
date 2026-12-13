@@ -38,8 +38,6 @@ export default function DeliveryTargetModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-2xl max-w-sm w-full border border-gray-100 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150" dir="rtl">
-        
-        {/* Header */}
         <div className="px-5 py-4 border-b border-gray-50 flex items-center justify-between bg-gray-50">
           <h3 className="font-bold text-gray-800 text-sm sm:text-base">👤 توثيق عملية التسليم</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg">
@@ -47,10 +45,9 @@ export default function DeliveryTargetModal({
           </button>
         </div>
 
-        {/* Content */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <p className="text-xs text-gray-500">من فضلك اختر الشخص الذي تسلم الملابس والسلعة الآن لتوثيقها في النظام:</p>
-          
+
           <div className="space-y-2">
             {options.map((opt) => (
               <label
@@ -92,7 +89,6 @@ export default function DeliveryTargetModal({
             </div>
           )}
 
-          {/* Actions */}
           <div className="flex gap-2 pt-2">
             <button
               type="submit"

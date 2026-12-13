@@ -4,6 +4,12 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import {
+  db,
+  generateLocalId,
+  enqueueSync,
+  isBrowserOnline,
+} from '@/lib/db'
+import {
   Users,
   Search,
   ChevronLeft,
@@ -37,12 +43,134 @@ export default function CustomersPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
 
+  const cacheCustomersToLocal = async (
+    rows: CustomerRow[],
+    resolvedShopId: string
+  ) => {
+    try {
+      if (!rows.length) return
+      const nowIso = new Date().toISOString()
+      await db.customers.bulkPut(
+        rows.map((c) => ({
+          id: c.id,
+          shop_id: c.shop_id || resolvedShopId,
+          full_name: c.name || '',
+          phone: c.phone || null,
+          notes:
+            [c.city, c.notes].filter(Boolean).join(' — ') || null,
+          measurements: null,
+          created_at: c.created_at || nowIso,
+          updated_at: nowIso,
+          _dirty: 0,
+        }))
+      )
+    } catch (err) {
+      console.error('Error caching customers to Dexie:', err)
+    }
+  }
+
+  const cacheWalkInsToLocal = async (
+    rows: any[],
+    resolvedShopId: string
+  ) => {
+    try {
+      if (!rows.length) return
+      const nowIso = new Date().toISOString()
+      await db.orders.bulkPut(
+        rows.map((o) => {
+          const total = Number(o.total_amount) || 0
+          const paid = Number(o.paid_amount ?? o.amount_paid) || 0
+          const remaining =
+            Number(o.remaining_amount) || Math.max(0, total - paid)
+          return {
+            id: String(o.id),
+            shop_id: o.shop_id || resolvedShopId,
+            customer_id: 'walkin',
+            order_number: o.order_number ?? null,
+            customer_name: 'زبون عابر',
+            status: o.status || 'pending',
+            total_amount: total,
+            paid_amount: paid,
+            remaining_amount: remaining,
+            delivery_date: o.delivery_date || null,
+            notes: 'زبون عابر',
+            items: [],
+            created_at: o.created_at || nowIso,
+            updated_at: o.updated_at || o.created_at || nowIso,
+            _dirty: 0,
+          }
+        })
+      )
+    } catch (err) {
+      console.error('Error caching walk-in orders to Dexie:', err)
+    }
+  }
+
+  const loadCustomersFromLocal = async () => {
+    try {
+      const localCusts = await db.customers.toArray()
+      const mappedCusts: CustomerRow[] = localCusts
+        .filter((c) => c.full_name && c.full_name !== 'زبون عابر')
+        .map((c) => ({
+          id: c.id,
+          shop_id: c.shop_id,
+          name: c.full_name,
+          phone: c.phone || null,
+          city: null,
+          notes: c.notes || null,
+          created_at: c.created_at,
+        }))
+        .sort((a, b) =>
+          (a.name || '').localeCompare(b.name || '', 'ar')
+        )
+
+      setCustomers(mappedCusts)
+
+      const localOrders = await db.orders.toArray()
+      const sortedOrders = [...localOrders].sort((a, b) =>
+        String(b.created_at || '').localeCompare(
+          String(a.created_at || '')
+        )
+      )
+      const mappedWalkIns = sortedOrders
+        .filter(
+          (o) =>
+            o.notes === 'زبون عابر' ||
+            o.customer_name === 'زبون عابر' ||
+            o.customer_id?.startsWith('walkin')
+        )
+        .slice(0, 100)
+        .map((o, idx) => ({
+          id: o.id,
+          order_number: o.order_number ?? idx + 1,
+          customer_name: 'زبون عابر',
+          total_amount: Number(o.total_amount) || 0,
+          created_at: o.created_at,
+        }))
+
+      setWalkInOrders(mappedWalkIns)
+    } catch (err) {
+      console.error('Error loading local customers:', err)
+    }
+  }
+
   const fetchCustomersData = async () => {
+    setLoading(true)
+    if (!isBrowserOnline()) {
+      await loadCustomersFromLocal()
+      setLoading(false)
+      return
+    }
+
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser()
-      if (!user) return
+      if (!user) {
+        await loadCustomersFromLocal()
+        setLoading(false)
+        return
+      }
 
       const { data: shopData } = await supabase
         .from('shops')
@@ -50,7 +178,11 @@ export default function CustomersPage() {
         .eq('owner_id', user.id)
         .single()
 
-      if (!shopData) return
+      if (!shopData) {
+        await loadCustomersFromLocal()
+        setLoading(false)
+        return
+      }
       setShopId(shopData.id)
 
       const { data: customersData, error } = await supabase
@@ -60,7 +192,11 @@ export default function CustomersPage() {
         .order('name', { ascending: true })
 
       if (!error && customersData) {
-        setCustomers(customersData as CustomerRow[])
+        const typedCustomers = customersData as CustomerRow[]
+        setCustomers(typedCustomers)
+        await cacheCustomersToLocal(typedCustomers, shopData.id)
+      } else {
+        await loadCustomersFromLocal()
       }
 
       const { data: walkIns } = await supabase
@@ -73,16 +209,18 @@ export default function CustomersPage() {
 
       if (walkIns) {
         setWalkInOrders(walkIns)
+        await cacheWalkInsToLocal(walkIns, shopData.id)
       }
     } catch (err) {
       console.error('Error fetching customers:', err)
+      await loadCustomersFromLocal()
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    fetchCustomersData()
+    void fetchCustomersData()
   }, [])
 
   const handleAddCustomer = async (e: React.FormEvent) => {
@@ -93,15 +231,49 @@ export default function CustomersPage() {
       setFormError('المرجو إدخال اسم الزبون.')
       return
     }
-    if (!shopId) {
-      setFormError('تعذر العثور على بيانات المحل.')
-      return
-    }
 
     setSaving(true)
+    const nowIso = new Date().toISOString()
+    const resolvedShopId = shopId || 'offline-shop'
+    const customerId = generateLocalId('cust')
+
     try {
+      await db.customers.put({
+        id: customerId,
+        shop_id: resolvedShopId,
+        full_name: newName.trim(),
+        phone: newPhone.trim() || null,
+        notes:
+          [newCity.trim(), newNotes.trim()].filter(Boolean).join(' — ') ||
+          null,
+        measurements: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+        _dirty: 1,
+      })
+
+      if (!isBrowserOnline() || resolvedShopId === 'offline-shop') {
+        await enqueueSync('customers', 'insert', customerId, {
+          id: customerId,
+          shop_id: resolvedShopId,
+          name: newName.trim(),
+          phone: newPhone.trim() || null,
+          city: newCity.trim() || null,
+          notes: newNotes.trim() || null,
+        })
+
+        setNewName('')
+        setNewPhone('')
+        setNewCity('')
+        setNewNotes('')
+        setShowAddModal(false)
+        await loadCustomersFromLocal()
+        setSaving(false)
+        return
+      }
+
       const { error } = await supabase.from('customers').insert({
-        shop_id: shopId,
+        shop_id: resolvedShopId,
         name: newName.trim(),
         phone: newPhone.trim() || null,
         city: newCity.trim() || null,
@@ -111,11 +283,19 @@ export default function CustomersPage() {
       if (error) {
         if (error.code === '23505') {
           setFormError('رقم الهاتف هذا مسجل مسبقاً لزبون آخر في محلك.')
-        } else {
-          setFormError(`تعذر حفظ الزبون: ${error.message}`)
+          setSaving(false)
+          return
         }
-        setSaving(false)
-        return
+        await enqueueSync('customers', 'insert', customerId, {
+          id: customerId,
+          shop_id: resolvedShopId,
+          name: newName.trim(),
+          phone: newPhone.trim() || null,
+          city: newCity.trim() || null,
+          notes: newNotes.trim() || null,
+        })
+      } else {
+        await db.customers.update(customerId, { _dirty: 0 })
       }
 
       setNewName('')
@@ -162,14 +342,19 @@ export default function CustomersPage() {
   }
 
   return (
-    <div className="p-3 sm:p-4 lg:p-6 space-y-4 w-full max-w-full min-w-0" dir="rtl">
+    <div
+      className="p-3 sm:p-4 lg:p-6 space-y-4 w-full max-w-full min-w-0"
+      dir="rtl"
+    >
       <div className="bg-[#101714] border border-emerald-950/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
             <Users size={20} />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-white">الزبناء والمقاسات</h1>
+            <h1 className="text-base sm:text-lg font-bold text-white">
+              الزبناء والمقاسات
+            </h1>
             <p className="text-xs text-slate-400">
               {activeTab === 'named'
                 ? `${filteredCustomers.length} زبون مسجل — اضغط لعرض الملف، سجل المقاسات، والديون`
@@ -255,8 +440,14 @@ export default function CustomersPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 mt-0.5">
                           {customer.phone && (
-                            <span dir="ltr" className="flex items-center gap-1 font-mono">
-                              <Phone size={10} className="text-emerald-400" />
+                            <span
+                              dir="ltr"
+                              className="flex items-center gap-1 font-mono"
+                            >
+                              <Phone
+                                size={10}
+                                className="text-emerald-400"
+                              />
                               {customer.phone}
                             </span>
                           )}
@@ -332,9 +523,15 @@ export default function CustomersPage() {
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-white text-sm">زبون عابر</span>
+                          <span className="font-bold text-white text-sm">
+                            زبون عابر
+                          </span>
                           <span className="text-[11px] font-mono text-slate-400">
-                            #{String(order.order_number || '').padStart(3, '0')}
+                            #
+                            {String(order.order_number || '').padStart(
+                              3,
+                              '0'
+                            )}
                           </span>
                         </div>
                         <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
@@ -365,7 +562,9 @@ export default function CustomersPage() {
         >
           <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[#090D0B] border border-amber-500/35 shadow-2xl p-5 text-slate-100 space-y-4">
             <div className="flex items-center justify-between border-b border-emerald-950/70 pb-3">
-              <h3 className="text-base font-black text-white">إضافة زبون جديد</h3>
+              <h3 className="text-base font-black text-white">
+                إضافة زبون جديد
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
@@ -411,7 +610,9 @@ export default function CustomersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">المدينة</label>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  المدينة
+                </label>
                 <input
                   type="text"
                   placeholder="مثال: الدار البيضاء / فاس / مراكش"
@@ -422,7 +623,9 @@ export default function CustomersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">ملاحظات</label>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  ملاحظات
+                </label>
                 <textarea
                   rows={2}
                   placeholder="تفضيلات الزبون، نوع السفيفة المفضل..."
@@ -437,7 +640,11 @@ export default function CustomersPage() {
                 disabled={saving}
                 className="w-full py-3 rounded-xl font-black text-sm text-slate-950 bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {saving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                {saving ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <CheckCircle2 size={16} />
+                )}
                 <span>حفظ الزبون</span>
               </button>
             </form>

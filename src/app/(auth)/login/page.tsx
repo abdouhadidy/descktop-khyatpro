@@ -13,11 +13,61 @@ import {
   Ruler,
   CheckCircle2,
   CreditCard,
+  WifiOff,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { createClient } from '@/lib/supabase/client'
 
 const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL || ''
+const OFFLINE_SESSION_KEY = 'khayatpro_offline_session_v1'
+
+interface OfflineSessionRecord {
+  userId: string
+  email: string
+  shopName: string
+  phone: string
+  isAdmin: boolean
+  loggedInAt: string
+}
+
+function saveOfflineSession(record: OfflineSessionRecord) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(record))
+    }
+  } catch (_) {}
+}
+
+function getOfflineSessionForEmail(email: string): OfflineSessionRecord | null {
+  try {
+    if (typeof window === 'undefined') return null
+    const raw = window.localStorage.getItem(OFFLINE_SESSION_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as OfflineSessionRecord
+    if (!parsed?.email) return null
+    if (parsed.email.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      return null
+    }
+    return parsed
+  } catch (_) {
+    return null
+  }
+}
+
+function isNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : ''
+  return (
+    msg.toLowerCase().includes('failed to fetch') ||
+    msg.toLowerCase().includes('network') ||
+    msg.toLowerCase().includes('fetch')
+  )
+}
 
 const showcaseFeatures = [
   { icon: Ruler, title: 'القياسات المغربية', desc: 'حفظ قياس كل زبون بدقة' },
@@ -47,58 +97,125 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null)
 
+  const normalizedEmail = form.email.trim().toLowerCase()
   const isAdminEmail = Boolean(
-    ADMIN_EMAIL && form.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()
+    ADMIN_EMAIL && normalizedEmail === ADMIN_EMAIL.toLowerCase()
   )
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm(prev => ({ ...prev, [e.target.name]: e.target.value }))
     setError(null)
+    setOfflineNotice(null)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError(null)
+    setOfflineNotice(null)
 
-    const supabase = createClient()
+    const cleanEmail = form.email.trim()
+    const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine
 
-    const { data, error: authError } = await supabase.auth.signInWithPassword({
-      email: form.email,
-      password: form.password,
-    })
+    if (isOfflineNow) {
+      const cachedSession = getOfflineSessionForEmail(cleanEmail)
+      if (cachedSession) {
+        setOfflineNotice('وضع Offline مفعل: تم الدخول بالجلسة المحلية المحفوظة')
+        router.push(cachedSession.isAdmin ? '/admin/dashboard' : '/dashboard')
+        router.refresh()
+        return
+      }
 
-    if (authError) {
       setError(
-        authError.message.includes('Email not confirmed')
-          ? 'يرجى تأكيد بريدك الإلكتروني أولاً (تحقق من الإيميل)'
-          : 'البريد الإلكتروني أو كلمة المرور غير صحيحة'
+        'الأنترنيت مقطوعة وما كايناش جلسة محلية مسجلة لهذا البريد على هاد الجهاز. شغّل الأنترنيت لتسجيل الدخول أول مرة.'
       )
       setLoading(false)
       return
     }
 
-    if (isAdminEmail) {
-      router.push('/admin/dashboard')
-      router.refresh()
-      return
-    }
+    try {
+      const supabase = createClient()
 
-    const user = data.user
-    if (user) {
-      const shopName = user.user_metadata?.shop_name || 'محلي'
-      const phone = user.user_metadata?.phone || ''
-
-      await fetch('/api/ensure-shop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shopName, phone }),
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: form.password,
       })
-    }
 
-    router.push('/dashboard')
-    router.refresh()
+      if (authError) {
+        if (isNetworkFailure(authError.message)) {
+          const cachedSession = getOfflineSessionForEmail(cleanEmail)
+          if (cachedSession) {
+            setOfflineNotice('تعذر الاتصال بالخادم: تم الدخول بالجلسة المحلية')
+            router.push(cachedSession.isAdmin ? '/admin/dashboard' : '/dashboard')
+            router.refresh()
+            return
+          }
+          setError('تعذر الاتصال بالأنترنيت الآن. تحقق من الشبكة وحاول مرة أخرى.')
+          setLoading(false)
+          return
+        }
+
+        setError(
+          authError.message.includes('Email not confirmed')
+            ? 'يرجى تأكيد بريدك الإلكتروني أولاً (تحقق من الإيميل)'
+            : 'البريد الإلكتروني أو كلمة المرور غير صحيحة'
+        )
+        setLoading(false)
+        return
+      }
+
+      const user = data.user
+      const shopName = user?.user_metadata?.shop_name || 'محلي'
+      const phone = user?.user_metadata?.phone || ''
+
+      if (user) {
+        saveOfflineSession({
+          userId: user.id,
+          email: user.email || cleanEmail,
+          shopName,
+          phone,
+          isAdmin: isAdminEmail,
+          loggedInAt: new Date().toISOString(),
+        })
+
+        try {
+          await fetch('/api/ensure-shop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ shopName, phone }),
+          })
+        } catch (_) {}
+      }
+
+      if (isAdminEmail) {
+        router.push('/admin/dashboard')
+        router.refresh()
+        return
+      }
+
+      router.push('/dashboard')
+      router.refresh()
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        const cachedSession = getOfflineSessionForEmail(cleanEmail)
+        if (cachedSession) {
+          setOfflineNotice('وضع Offline: تم فتح الجلسة المحلية بنجاح')
+          router.push(cachedSession.isAdmin ? '/admin/dashboard' : '/dashboard')
+          router.refresh()
+          return
+        }
+        setError(
+          'تعذر الوصول للخادم (لا يوجد أنترنيت أو الشبكة مقطوعة). سجل دخولك أول مرة مع الأنترنيت لتفعيل الدخول المحلي.'
+        )
+        setLoading(false)
+        return
+      }
+
+      setError('وقع خطأ غير متوقع أثناء تسجيل الدخول. عاود المحاولة.')
+      setLoading(false)
+    }
   }
 
   return (
@@ -125,7 +242,7 @@ export default function LoginPage() {
         className="fixed -bottom-24 -left-24 w-80 h-80 rounded-full bg-emerald-400/20 blur-3xl pointer-events-none"
       />
 
-      {/* 📱 هيدر الموبايل */}
+      {/* هيدر الموبايل */}
       <div className="lg:hidden w-full relative px-4 pt-6 pb-8 overflow-hidden">
         <div className="relative z-10 max-w-md mx-auto space-y-4">
           <motion.div
@@ -195,7 +312,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* ⬅️ الجهة اليسرى: بطاقة الدخول الزجاجية */}
+      {/* الجهة اليسرى: بطاقة الدخول الزجاجية */}
       <div className="flex-1 flex items-center justify-center p-4 sm:p-8 md:p-16 pb-10 relative z-20">
         <div className="w-full max-w-xl bg-[#08110d]/65 backdrop-blur-2xl rounded-3xl shadow-2xl border border-white/15 p-7 sm:p-8 md:p-14">
           <div className="mb-8">
@@ -257,9 +374,16 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {offlineNotice && (
+              <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 px-4 py-3 text-xs text-amber-200 flex items-center gap-2">
+                <WifiOff size={16} className="shrink-0" />
+                <span>{offlineNotice}</span>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-2xl bg-red-500/15 border border-red-400/30 px-4 py-3.5 text-sm text-red-200 flex items-center gap-2">
-                <span>⚠️</span> {error}
+                <span>⚠️</span> <span>{error}</span>
               </div>
             )}
 
@@ -282,7 +406,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* ➡️ الجهة اليمنى (الحاسوب): واجهة الخياطة المغربية الإبداعية */}
+      {/* الجهة اليمنى (الحاسوب): واجهة الخياطة المغربية الإبداعية */}
       <div className="hidden lg:flex w-[47%] relative p-10 xl:p-12 flex-col justify-between overflow-hidden border-r border-amber-500/15">
         <div className="flex items-center justify-between relative z-10">
           <span className="inline-flex items-center gap-2 text-xs font-bold text-amber-200 bg-amber-500/10 border border-amber-400/25 px-3.5 py-1.5 rounded-full backdrop-blur-md">
