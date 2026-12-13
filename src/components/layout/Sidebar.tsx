@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { usePro } from '@/components/providers/ProProvider'
+import { isBrowserOnline } from '@/lib/db'
 
 const baseNavItems = [
   { href: '/dashboard', label: 'الرئيسية', icon: LayoutDashboard },
@@ -40,18 +41,24 @@ export default function Sidebar() {
 
   useEffect(() => {
     const checkSuperAdmin = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (user && user.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL) {
-        setNavItems([
-          ...baseNavItems,
-          {
-            href: '/dashboard/admin-control',
-            label: 'الإدارة',
-            icon: ShieldAlert,
-          },
-        ])
+      if (!isBrowserOnline()) return
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        if (user && user.email === process.env.NEXT_PUBLIC_ADMIN_EMAIL) {
+          setNavItems([
+            ...baseNavItems,
+            {
+              href: '/dashboard/admin-control',
+              label: 'الإدارة',
+              icon: ShieldAlert,
+            },
+          ])
+        }
+      } catch (err) {
+        // انقطاع الشبكة: نبقى على القائمة الأساسية بدون تعطيل الواجهة
+        console.warn('Super admin check failed:', err)
       }
     }
     checkSuperAdmin()

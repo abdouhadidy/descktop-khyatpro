@@ -1,16 +1,28 @@
 import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
+import { redirect, unstable_rethrow } from 'next/navigation'
+import { isAdminEmail } from '@/lib/admin'
 
 export default async function AdminLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  let hasUser = false
+  let userEmail: string | null | undefined = null
 
-  if (!user) redirect('/login')
-  if (user.email !== 'hadidyjad@gmail.com') redirect('/dashboard')
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    hasUser = Boolean(user)
+    userEmail = user?.email
+  } catch (err) {
+    unstable_rethrow(err)
+    console.warn('Admin auth check failed:', err)
+  }
+
+  // redirect() kay-rmi exception dyal Next, khassha tkoun bara mn try/catch
+  if (!hasUser) redirect('/login')
+  if (!isAdminEmail(userEmail)) redirect('/dashboard')
 
   return (
     <div className="min-h-screen bg-gray-50">

@@ -60,9 +60,3 @@ export default async function SubscriptionPage() {
     )
   }
 }
-```[cite: 16]
-
----
-
-### L-khatwa jaya
-Wash b9at lik `settings/page.tsx` awla chi `Client` component akhor (bhal `OrdersClient.tsx` awla `ServicesClient.tsx`) bach nkamlo?

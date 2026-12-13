@@ -119,6 +119,7 @@ export default function CustomersPage() {
           city: null,
           notes: c.notes || null,
           created_at: c.created_at,
+          updated_at: c.updated_at || c.created_at,
         }))
         .sort((a, b) =>
           (a.name || '').localeCompare(b.name || '', 'ar')

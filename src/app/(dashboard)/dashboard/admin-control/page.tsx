@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { isBrowserOnline } from '@/lib/db'
 import { useRouter } from 'next/navigation'
+import { isAdminEmail } from '@/lib/admin'
 import { ShieldCheck, RefreshCw, CheckCircle, XCircle, Layers, Mail, WifiOff } from 'lucide-react'
 
 const planNames: Record<string, string> = {
@@ -30,7 +31,7 @@ export default function AdminControlPage() {
 
       try {
         const { data: { user } } = await supabase.auth.getUser()
-        if (!user || user.email !== 'hadidyjad@gmail.com') {
+        if (!user || !isAdminEmail(user.email)) {
           router.push('/dashboard')
           return
         }
@@ -283,6 +284,3 @@ export default function AdminControlPage() {
     </div>
   )
 }
-```[cite: 17]
-
-Wash b9a chi milaf akhor f `dashboard` kaytla3 fih `Failed to fetch` mli kat9ta3 l-connexion?

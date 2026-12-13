@@ -1,27 +1,43 @@
 import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
+import { redirect, unstable_rethrow } from 'next/navigation'
 import Link from 'next/link'
 import { AlertTriangle, CreditCard, ArrowLeft } from 'lucide-react'
 
 export default async function RenewPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  let hasUser = false
+  let shop: { id: string; name: string } | null = null
+  let subscription: { status: string; end_date: string | null; plan_type: string | null } | null = null
 
-  if (!user) redirect('/login')
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    hasUser = Boolean(user)
 
-  const { data: shop } = await supabase
-    .from('shops')
-    .select('id, name')
-    .eq('owner_id', user.id)
-    .single()
+    if (user) {
+      const { data: shopData } = await supabase
+        .from('shops')
+        .select('id, name')
+        .eq('owner_id', user.id)
+        .single()
+      shop = shopData
 
+      if (shopData) {
+        const { data: subData } = await supabase
+          .from('subscriptions')
+          .select('status, end_date, plan_type')
+          .eq('shop_id', shopData.id)
+          .single()
+        subscription = subData
+      }
+    }
+  } catch (err) {
+    unstable_rethrow(err)
+    console.warn('Renew page load failed:', err)
+  }
+
+  // redirect() kay-rmi exception dyal Next, khassha tkoun bara mn try/catch
+  if (!hasUser) redirect('/login')
   if (!shop) redirect('/login')
-
-  const { data: subscription } = await supabase
-    .from('subscriptions')
-    .select('status, end_date, plan_type')
-    .eq('shop_id', shop.id)
-    .single()
 
   // إذا الاشتراك مو منتهي → رجع للداشبورد
   if (subscription?.status !== 'expired') redirect('/dashboard')

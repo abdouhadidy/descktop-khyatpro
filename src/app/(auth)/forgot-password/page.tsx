@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client'
 import Link from 'next/link'
 import { KeyRound, Mail, MessageCircle, ArrowRight, CheckCircle2 } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { isBrowserOnline } from '@/lib/db'
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -20,19 +21,30 @@ export default function ForgotPasswordPage() {
     setLoading(true)
     setError('')
 
-    const supabase = createClient()
+    if (!isBrowserOnline()) {
+      setLoading(false)
+      setError('لا يوجد اتصال بالإنترنت، حاول مرة أخرى عند عودة الاتصال.')
+      return
+    }
 
-    // إرسال رابط التعيين عبر البريد الإلكتروني من Supabase
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    })
+    try {
+      const supabase = createClient()
 
-    setLoading(false)
+      // إرسال رابط التعيين عبر البريد الإلكتروني من Supabase
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      })
 
-    if (error) {
+      if (error) {
+        setError('حدث خطأ أثناء إرسال الإيميل، تأكد من صحة البريد الإلكتروني.')
+      } else {
+        setSent(true)
+      }
+    } catch (err) {
+      console.warn('Reset password request failed:', err)
       setError('حدث خطأ أثناء إرسال الإيميل، تأكد من صحة البريد الإلكتروني.')
-    } else {
-      setSent(true)
+    } finally {
+      setLoading(false)
     }
   }
 

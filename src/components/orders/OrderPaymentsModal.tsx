@@ -72,6 +72,7 @@ export default function OrderPaymentsModal({
         payment_method: (p.method as any) || 'cash',
         note: p.notes || null,
         paid_at: p.created_at,
+        created_at: p.created_at,
       }))
       setPayments(mapped)
     } finally {

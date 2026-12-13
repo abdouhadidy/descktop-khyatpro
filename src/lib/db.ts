@@ -1,7 +1,15 @@
 import Dexie, { type Table } from 'dexie'
 import { createClient } from '@/lib/supabase/client'
 
-export type SyncEntity = 'customers' | 'orders' | 'payments'
+export type SyncEntity = 'customers' | 'orders' | 'payments' | 'shops'
+
+// L-entity dyal sync kat-tmapa l table l-7a9i9i f Supabase
+const ENTITY_TABLE: Record<SyncEntity, string> = {
+  customers: 'customers',
+  orders: 'orders',
+  payments: 'order_payments',
+  shops: 'shops',
+}
 export type SyncAction = 'insert' | 'update' | 'delete'
 export type SyncStatus = 'pending' | 'synced' | 'error'
 
@@ -21,8 +29,11 @@ export interface LocalOrder {
   id: string
   shop_id: string
   customer_id: string
-  order_number?: string | null
+  order_number?: number | string | null
+  customer_name?: string | null
+  customer_phone?: string | null
   garment_type?: string | null
+  workflow_stage?: string | null
   status: string
   total_amount: number
   paid_amount: number
@@ -116,25 +127,33 @@ export async function getPendingSyncCount(): Promise<number> {
 
 async function pushItemToSupabase(item: SyncQueueItem): Promise<void> {
   const supabase = createClient()
-  const tableName = item.entity
+  const tableName = ENTITY_TABLE[item.entity]
 
   if (item.action === 'insert' || item.action === 'update') {
     const cleanPayload = { ...item.payload }
     delete cleanPayload._dirty
 
-    const { error } = await supabase
-      .from(tableName)
-      .upsert(cleanPayload, { onConflict: 'id' })
-
-    if (error) {
-      throw new Error(error.message)
+    if (item.action === 'insert') {
+      const { error } = await supabase
+        .from(tableName)
+        .upsert(cleanPayload, { onConflict: 'id' })
+      if (error) throw new Error(error.message)
+    } else {
+      // Update kay-3ml UPDATE 7a9i9i: payload jzi2i (ex: {workflow_stage})
+      // m-ymknch ykoun upsert 7it kay-ktchaf NOT NULL (customer_name...)
+      const { id: _id, ...changes } = cleanPayload
+      const { error } = await supabase
+        .from(tableName)
+        .update(changes)
+        .eq('id', item.recordId)
+      if (error) throw new Error(error.message)
     }
 
-    if (tableName === 'customers') {
+    if (item.entity === 'customers') {
       await db.customers.update(item.recordId, { _dirty: 0 })
-    } else if (tableName === 'orders') {
+    } else if (item.entity === 'orders') {
       await db.orders.update(item.recordId, { _dirty: 0 })
-    } else if (tableName === 'payments') {
+    } else if (item.entity === 'payments') {
       await db.payments.update(item.recordId, { _dirty: 0 })
     }
     return
@@ -233,7 +252,7 @@ export async function saveCustomerOffline(
   }
 
   await db.customers.put(record)
-  await enqueueSync('customers', existing ? 'update' : 'insert', id, record)
+  await enqueueSync('customers', existing ? 'update' : 'insert', id, record as unknown as Record<string, unknown>)
 
   if (isBrowserOnline()) {
     void flushSyncQueue()
@@ -261,7 +280,7 @@ export async function saveOrderOffline(
   }
 
   await db.orders.put(record)
-  await enqueueSync('orders', existing ? 'update' : 'insert', id, record)
+  await enqueueSync('orders', existing ? 'update' : 'insert', id, record as unknown as Record<string, unknown>)
 
   if (isBrowserOnline()) {
     void flushSyncQueue()
@@ -315,7 +334,8 @@ export async function addPaymentAndUpdateOrderOffline(paymentInput: {
         entity: 'orders',
         action: 'update',
         recordId: updatedOrder.id,
-        payload: updatedOrder as unknown as Record<string, unknown>,
+        // remaining_amount ma-kan-sifthach: kat-t7seb f Supabase
+        payload: { id: updatedOrder.id, amount_paid: nextPaid },
         status: 'pending',
         attempts: 0,
         lastError: null,
@@ -328,7 +348,15 @@ export async function addPaymentAndUpdateOrderOffline(paymentInput: {
       entity: 'payments',
       action: 'insert',
       recordId: payment.id,
-      payload: payment as unknown as Record<string, unknown>,
+      payload: {
+        id: payment.id,
+        shop_id: payment.shop_id,
+        order_id: payment.order_id,
+        amount: payment.amount,
+        payment_method: payment.method ?? 'cash',
+        note: payment.notes ?? null,
+        paid_at: payment.created_at,
+      },
       status: 'pending',
       attempts: 0,
       lastError: null,
@@ -352,28 +380,57 @@ export async function pullInitialDataFromSupabase(shopId: string): Promise<void>
     const [custRes, ordRes, payRes] = await Promise.all([
       supabase.from('customers').select('*').eq('shop_id', shopId),
       supabase.from('orders').select('*').eq('shop_id', shopId),
-      supabase.from('payments').select('*').eq('shop_id', shopId),
+      supabase.from('order_payments').select('*').eq('shop_id', shopId),
     ])
 
     if (custRes.data && custRes.data.length > 0) {
-      const rows: LocalCustomer[] = custRes.data.map((r: Record<string, unknown>) => ({
-        ...(r as unknown as LocalCustomer),
+      const rows: LocalCustomer[] = custRes.data.map((r) => ({
+        id: r.id,
+        shop_id: r.shop_id,
+        full_name: r.name,
+        phone: r.phone ?? null,
+        notes: [r.city, r.notes].filter(Boolean).join(' — ') || null,
+        measurements: null,
+        created_at: r.created_at,
+        updated_at: r.updated_at ?? r.created_at,
         _dirty: 0,
       }))
       await db.customers.bulkPut(rows)
     }
 
     if (ordRes.data && ordRes.data.length > 0) {
-      const rows: LocalOrder[] = ordRes.data.map((r: Record<string, unknown>) => ({
-        ...(r as unknown as LocalOrder),
+      const rows: LocalOrder[] = ordRes.data.map((r) => ({
+        id: r.id,
+        shop_id: r.shop_id,
+        customer_id: r.customer_id ?? '',
+        customer_name: r.customer_name,
+        customer_phone: r.customer_phone ?? null,
+        order_number: r.order_number ?? null,
+        garment_type: r.garment_type ?? null,
+        workflow_stage: r.workflow_stage ?? null,
+        status: r.status,
+        total_amount: Number(r.total_amount || 0),
+        paid_amount: Number(r.amount_paid || 0),
+        remaining_amount: Number(r.remaining_amount || 0),
+        delivery_date: r.delivery_date ?? null,
+        notes: r.notes ?? null,
+        created_at: r.created_at,
+        updated_at: r.created_at,
         _dirty: 0,
       }))
       await db.orders.bulkPut(rows)
     }
 
     if (payRes.data && payRes.data.length > 0) {
-      const rows: LocalPayment[] = payRes.data.map((r: Record<string, unknown>) => ({
-        ...(r as unknown as LocalPayment),
+      const rows: LocalPayment[] = payRes.data.map((r) => ({
+        id: r.id,
+        shop_id: r.shop_id,
+        order_id: r.order_id,
+        customer_id: null,
+        amount: Number(r.amount || 0),
+        method: r.payment_method ?? 'cash',
+        notes: r.note ?? null,
+        created_at: r.paid_at || r.created_at,
         _dirty: 0,
       }))
       await db.payments.bulkPut(rows)
